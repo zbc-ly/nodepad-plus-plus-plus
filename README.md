@@ -9,6 +9,7 @@
   <a href="https://github.com/zbc-ly/nodepad-plus-plus-plus/releases"><img alt="下载 Windows 便携版" src="https://img.shields.io/badge/下载-Windows_x64-245e46"></a>
   <img alt="当前版本 0.19.2" src="https://img.shields.io/badge/版本-0.19.2-536b63">
   <img alt="C++ 和 Qt 6" src="https://img.shields.io/badge/C%2B%2B-Qt_6-456d62">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/开源协议-MIT-2f6f55"></a>
 </p>
 
 <p align="center">
