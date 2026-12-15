@@ -4,3 +4,5 @@ test-results/
 *.log
 .toolchains/
 native/build/
+resources/mermaid/mermaid.min.js
+nodepad-workspace.json

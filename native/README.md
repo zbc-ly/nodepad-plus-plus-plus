@@ -67,7 +67,16 @@
 
 ## 构建
 
-工具链默认放在项目 .toolchains/Qt（Git 忽略）：
+从 Git 克隆后，先准备图预览依赖，并将以下文件放到指定目录。
+
+| 依赖 | 来源 | 保存位置 |
+| --- | --- | --- |
+| Mermaid 12.2.0 的 UMD 构建 | [mermaid.min.js](https://cdn.jsdelivr.net/npm/mermaid@12.2.0/dist/mermaid.min.js) | `resources/mermaid/mermaid.min.js` |
+| WebView2 SDK 1.0.4258.31 | [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4258.31) | 解压 NuGet 包，将 `build/native/include/WebView2.h`、`build/native/x64/WebView2Loader.dll` 和包里的 `LICENSE.txt` 放入 `.toolchains/webview2/` |
+
+也可以将便携包内的 `source.zip` 解压到单独目录，从里面复制相同的 Mermaid 和 WebView2 文件。应用运行时读取本地 Mermaid 文件。
+
+工具链默认放在项目 `.toolchains/Qt`（Git 忽略）。
 
 ```powershell
 
