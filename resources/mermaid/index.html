@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="viewer.css"><title>Mermaid 本地预览</title></head>
+<body><div id="stage"><div id="drawing"></div></div><div id="message">在左侧编辑 Mermaid 源码，图形会自动更新。</div>
+<svg id="connection" aria-hidden="true"><defs><marker id="wireArrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" style="fill:var(--sel)"/></marker></defs><path id="wire" marker-end="url(#wireArrow)"/></svg>
+<div id="nodeTools" hidden role="toolbar" aria-label="节点操作"><span id="selectedLabel"></span><button id="editNode" title="修改文字 · F2">文字</button><button id="appendNode" title="添加并连接一个后续节点">＋ 后续</button><button id="connectNode" title="连接到画布上的另一个节点">连线</button></div>
+<button class="port" data-port="top" hidden title="拖到目标节点连线" aria-label="顶部连接点"></button><button class="port" data-port="right" hidden title="拖到目标节点连线" aria-label="右侧连接点"></button><button class="port" data-port="bottom" hidden title="拖到目标节点连线" aria-label="底部连接点"></button><button class="port" data-port="left" hidden title="拖到目标节点连线" aria-label="左侧连接点"></button>
+<section id="nodeEditor" hidden aria-label="编辑节点文字"><div class="editorTitle"><strong id="editorTitle">编辑节点</strong><button id="cancelEdit" title="取消 · Esc">×</button></div><textarea id="nodeText" spellcheck="false" aria-label="节点文字"></textarea><div class="editorFooter"><span>Ctrl+Enter 保存 · Esc 取消</span><button id="saveEdit">保存</button></div></section>
+<div id="hint" hidden role="status"></div><div id="zoomBadge">100%</div>
+<script src="mermaid.min.js"></script><script src="viewer.js"></script></body></html>

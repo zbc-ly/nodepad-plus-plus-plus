@@ -1,0 +1,6 @@
+release/
+test-results/
+.test-workspaces/
+*.log
+.toolchains/
+native/build/
