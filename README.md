@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/zbc-ly/nodepad-plus-plus-plus/releases"><img alt="下载 Windows 便携版" src="https://img.shields.io/badge/下载-Windows_x64-245e46"></a>
-  <img alt="当前版本 0.19.2" src="https://img.shields.io/badge/版本-0.19.2-536b63">
+  <img alt="当前版本 0.20.0" src="https://img.shields.io/badge/版本-0.20.0-536b63">
   <img alt="C++ 和 Qt 6" src="https://img.shields.io/badge/C%2B%2B-Qt_6-456d62">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/开源协议-MIT-2f6f55"></a>
 </p>
@@ -43,9 +43,9 @@
 
 ![Mermaid 流程图源码与离线画布实时联动，支持画布内双击编辑节点文字与导出 SVG](docs/screenshots/mermaid-flow.png)
 
-### 本地工作区归档、历史版本对照与恢复
+### 本地工作区归档、按需文档目录与历史恢复
 
-**Ctrl+P** 按名称快速打开，**Ctrl+K** 全文搜索工作区正文，**F11** 进入专注写作。临时笔记自动保存草稿，重启工作区后可无缝继续；正式笔记自动压缩保留最近 30 份本地历史版本，按 **Ctrl+Alt+H** 即可左右对照差异并一键恢复。
+**Ctrl+P** 按名称快速打开，**Ctrl+K** 全文搜索工作区正文，**F11** 进入专注写作。新增 **Ctrl+Shift+D** / 右键快捷插入日期分隔线、当前时间与小节分隔线（TXT 与 MD 通用，单步 `Ctrl+Z` 可撤回）；新增 **Ctrl+Shift+I** 右侧「按需汇总」文档目录面板，支持大 TXT 日志按 `YYYY-MM` 年月分组折叠、正倒序切换、行号标注、实时筛选与精准跳转，打字与粘贴零性能开销。临时笔记自动保存草稿，正式笔记自动压缩保留最近 30 份本地历史版本（**Ctrl+Alt+H** 左右对照恢复）。
 
 ![本地 30 份历史版本左右差异对照、工作区按目录保存窗口与离线 Word 交付](docs/screenshots/history-workspace-delivery.png)
 

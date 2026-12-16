@@ -17,7 +17,7 @@ foreach ($relative in @('node_modules','src','tests','test-results','.test-works
 }
 $releaseRoot = Join-Path $projectRoot 'release'
 foreach ($item in Get-ChildItem -LiteralPath $releaseRoot -Force) {
-    if ($item.Name -notmatch '^(nodepad\+\+\+-)?0\.(18\.1|19\.[012])-') { Add-CleanupTarget $item.FullName $releaseRoot }
+    if ($item.Name -ne 'latest' -and $item.Name -notmatch '^(nodepad\+\+\+-)?0\.(18\.1|19\.[012]|20\.0)-') { Add-CleanupTarget $item.FullName $releaseRoot }
 }
 
 $targets | Select-Object -ExpandProperty Path
@@ -37,4 +37,4 @@ foreach ($target in $targets) {
     Remove-Item -LiteralPath $entry.FullName -Recurse -Force -ErrorAction Stop
 }
 
-Write-Output "Removed $($targets.Count) filesystem targets. Current 0.19.2 and earlier 0.19.1, 0.19.0, 0.18.1 releases, C++ sources and toolchain retained."
+Write-Output "Removed $($targets.Count) filesystem targets. Current 0.20.0 and earlier 0.19.x, 0.18.1 releases, C++ sources and toolchain retained."

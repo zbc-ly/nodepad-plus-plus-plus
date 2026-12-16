@@ -921,11 +921,89 @@ void NoteEditor::keyPressEvent(QKeyEvent *event) {
     if(!event->text().isEmpty()||event->key()==Qt::Key_Backspace||event->key()==Qt::Key_Delete){cells.clear();imagePosition=-1;viewport()->update();}
     QTextEdit::keyPressEvent(event);
 }
+void NoteEditor::insertDateSeparator(const QDate &date) {
+    clearObjects();
+    const QDate target=date.isValid()?date:QDate::currentDate();
+    const QString line=text("====================== %1 ======================").arg(target.toString(text("yyyy-MM-dd")));
+    auto cursor=textCursor();
+    cursor.beginEditBlock();
+    if(cursor.hasSelection())cursor.removeSelectedText();
+    if(!cursor.block().text().trimmed().isEmpty()){
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        cursor.insertBlock();
+        cursor.insertBlock();
+    } else if(!cursor.block().text().isEmpty()){
+        cursor.movePosition(QTextCursor::StartOfBlock);
+        cursor.movePosition(QTextCursor::EndOfBlock,QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+    }
+    if(!specialFrame()){
+        QTextBlockFormat bf;bf.setHeadingLevel(0);bf.setTopMargin(0);bf.setBottomMargin(0);bf.setLineHeight(124,QTextBlockFormat::ProportionalHeight);
+        cursor.setBlockFormat(bf);
+        QTextCharFormat cf=typingFormat(cursor.charFormat());cf.setFontWeight(QFont::Normal);cf.setFontItalic(false);
+        cursor.setCharFormat(cf);
+    }
+    cursor.insertText(line);
+    cursor.insertBlock();
+    cursor.endEditBlock();
+    setTextCursor(cursor);ensureCursorVisible();
+    emit separatorInserted();
+}
+void NoteEditor::insertTimestamp(const QDateTime &dt) {
+    clearObjects();
+    const QDateTime target=dt.isValid()?dt:QDateTime::currentDateTime();
+    auto cursor=textCursor();
+    cursor.beginEditBlock();
+    cursor.insertText(target.toString(text("yyyy-MM-dd HH:mm:ss")));
+    cursor.endEditBlock();
+    setTextCursor(cursor);ensureCursorVisible();
+}
+void NoteEditor::insertSectionSeparator(const QString &title) {
+    clearObjects();
+    const QString clean=title.trimmed();
+    auto cursor=textCursor();
+    cursor.beginEditBlock();
+    if(cursor.hasSelection())cursor.removeSelectedText();
+    if(!cursor.block().text().trimmed().isEmpty()){
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        cursor.insertBlock();
+        cursor.insertBlock();
+    } else if(!cursor.block().text().isEmpty()){
+        cursor.movePosition(QTextCursor::StartOfBlock);
+        cursor.movePosition(QTextCursor::EndOfBlock,QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+    }
+    if(!specialFrame()){
+        QTextBlockFormat bf;bf.setHeadingLevel(0);bf.setTopMargin(0);bf.setBottomMargin(0);bf.setLineHeight(124,QTextBlockFormat::ProportionalHeight);
+        cursor.setBlockFormat(bf);
+        QTextCharFormat cf=typingFormat(cursor.charFormat());cf.setFontWeight(QFont::Normal);cf.setFontItalic(false);
+        cursor.setCharFormat(cf);
+    }
+    if(clean.isEmpty()){
+        cursor.insertText(text("===== "));
+        const int mid=cursor.position();
+        cursor.insertText(text(" ====="));
+        cursor.setPosition(mid);
+    } else {
+        cursor.insertText(text("===== %1 =====").arg(clean));
+        cursor.insertBlock();
+    }
+    cursor.endEditBlock();
+    setTextCursor(cursor);ensureCursorVisible();
+    emit separatorInserted();
+}
 void NoteEditor::contextMenuEvent(QContextMenuEvent *event) {
     QMenu *menu=createStandardContextMenu();
     const auto frame=specialFrame();
     const bool inCode=frame&&frame->frameFormat().stringProperty(SpecialKind)==text("code");
     if(!inCode){
+        menu->addSeparator();
+        auto insertDate=menu->addAction(Theme::icon(text("calendar")),text("插入日期分隔线"));
+        insertDate->setShortcut(QKeySequence(text("Ctrl+Shift+D")));
+        connect(insertDate,&QAction::triggered,this,[this]{insertDateSeparator();});
+        auto timeSub=menu->addMenu(Theme::icon(text("calendar")),text("插入时间 / 小节"));
+        timeSub->addAction(text("插入当前时间 (yyyy-MM-dd HH:mm:ss)"),this,[this]{insertTimestamp();});
+        timeSub->addAction(text("插入小节分隔线 (===== 标题 =====)"),this,[this]{insertSectionSeparator();});
         menu->addSeparator();
         auto listSub=menu->addMenu(Theme::icon(text("list-bullet")),text("项目符号与编号"));
         for(const auto &item:QList<QPair<QString,NoteListStyle>>{

@@ -24,6 +24,7 @@ private:
 };
 
 class TextEditor : public QPlainTextEdit {
+    Q_OBJECT
 public:
     explicit TextEditor(QWidget *parent = nullptr);
     void setCenteredReading(bool enabled);
@@ -32,9 +33,15 @@ public:
     void applyListStyle(NoteListStyle style, bool markdownSyntax = false);
     void insertListItems(NoteListStyle style, int count = 3, bool markdownSyntax = false);
     void indentSelection(int delta);
+    void insertDateSeparator(const QDate &date = QDate::currentDate());
+    void insertTimestamp(const QDateTime &dt = QDateTime::currentDateTime());
+    void insertSectionSeparator(const QString &title = {});
+signals:
+    void separatorInserted();
 protected:
     void insertFromMimeData(const QMimeData *source) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
 private:
@@ -73,6 +80,9 @@ public:
     static QColor paperBlockTint(const QString &kind);
     void insertCodeBlock(const QString &language = {});
     void insertAlert(const QString &type);
+    void insertDateSeparator(const QDate &date = QDate::currentDate());
+    void insertTimestamp(const QDateTime &dt = QDateTime::currentDateTime());
+    void insertSectionSeparator(const QString &title = {});
     NoteListStyle currentListStyle() const;
     void applyListStyle(NoteListStyle style, bool toggleIfSame = true);
     void insertListItems(NoteListStyle style, int count = 3);
@@ -112,6 +122,7 @@ public:
     void refreshSelection();
 signals:
     void codeBlockActivated();
+    void separatorInserted();
     void objectChanged();
     void problem(const QString &message);
 protected:

@@ -86,15 +86,27 @@ $locator = Join-Path $releaseRoot 'nodepad-workspace.json'
 if (!(Test-Path -LiteralPath (Join-Path $portableRoot 'nodepad-workspace.json')) -and (Test-Path -LiteralPath $locator)) {
     Copy-Item -LiteralPath $locator -Destination $portableRoot
 }
+$latestRoot = Join-Path $projectRoot 'release/latest'
+New-Item -ItemType Directory -Force -Path $latestRoot | Out-Null
+foreach ($entry in Get-ChildItem -LiteralPath $portableRoot) {
+    if ($entry.Name -eq 'nodepad-workspace.json') { continue }
+    Copy-Item -LiteralPath $entry.FullName -Destination $latestRoot -Recurse -Force
+}
+if (!(Test-Path -LiteralPath (Join-Path $latestRoot 'nodepad-workspace.json'))) {
+    $portableLocator = Join-Path $portableRoot 'nodepad-workspace.json'
+    if (Test-Path -LiteralPath $portableLocator) { Copy-Item -LiteralPath $portableLocator -Destination $latestRoot }
+    elseif (Test-Path -LiteralPath $locator) { Copy-Item -LiteralPath $locator -Destination $latestRoot }
+}
 $shell = New-Object -ComObject WScript.Shell
 $shortcutPath = Join-Path $projectRoot 'nodepad+++ Quick Start.lnk'
 $shortcut = $shell.CreateShortcut($shortcutPath)
-$shortcut.TargetPath = Join-Path $portableRoot 'nodepad+++.exe'
-$shortcut.WorkingDirectory = $portableRoot
-$shortcut.IconLocation = (Join-Path $portableRoot 'icon.ico') + ',0'
-$shortcut.Description = 'nodepad+++ portable native editor'
+$shortcut.TargetPath = Join-Path $latestRoot 'nodepad+++.exe'
+$shortcut.WorkingDirectory = $latestRoot
+$shortcut.IconLocation = (Join-Path $latestRoot 'icon.ico') + ',0'
+$shortcut.Description = 'nodepad+++ latest native editor'
 $shortcut.Save()
 Write-Output "Portable archive: $zipPath"
+Write-Output "Latest executable (fixed path): $(Join-Path $latestRoot 'nodepad+++.exe')"
 Write-Output "Executable: $(Join-Path $portableRoot 'nodepad+++.exe')"
 Write-Output "Shortcut: $shortcutPath"
 Write-Output ('Archive size: ' + [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1MB, 1) + ' MB')

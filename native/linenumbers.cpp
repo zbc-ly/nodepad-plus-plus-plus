@@ -124,6 +124,70 @@ void TextEditor::updateLineNumberArea() {
 }
 void TextEditor::resizeEvent(QResizeEvent *event) {QPlainTextEdit::resizeEvent(event);updateLineNumberArea();}
 void TextEditor::changeEvent(QEvent *event) {QPlainTextEdit::changeEvent(event);if(event->type()==QEvent::FontChange&&lineNumbers)updateLineNumberArea();}
+void TextEditor::insertDateSeparator(const QDate &date) {
+    const QDate target=date.isValid()?date:QDate::currentDate();
+    const QString line=QStringLiteral("====================== %1 ======================").arg(target.toString(QStringLiteral("yyyy-MM-dd")));
+    auto cursor=textCursor();
+    cursor.beginEditBlock();
+    if(cursor.hasSelection())cursor.removeSelectedText();
+    if(!cursor.block().text().trimmed().isEmpty()){
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        cursor.insertText(QStringLiteral("\n\n"));
+    } else if(!cursor.block().text().isEmpty()){
+        cursor.movePosition(QTextCursor::StartOfBlock);
+        cursor.movePosition(QTextCursor::EndOfBlock,QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+    }
+    cursor.insertText(line+u'\n');
+    cursor.endEditBlock();
+    setTextCursor(cursor);ensureCursorVisible();
+    emit separatorInserted();
+}
+void TextEditor::insertTimestamp(const QDateTime &dt) {
+    const QDateTime target=dt.isValid()?dt:QDateTime::currentDateTime();
+    auto cursor=textCursor();
+    cursor.beginEditBlock();
+    cursor.insertText(target.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+    cursor.endEditBlock();
+    setTextCursor(cursor);ensureCursorVisible();
+}
+void TextEditor::insertSectionSeparator(const QString &title) {
+    const QString clean=title.trimmed();
+    auto cursor=textCursor();
+    cursor.beginEditBlock();
+    if(cursor.hasSelection())cursor.removeSelectedText();
+    if(!cursor.block().text().trimmed().isEmpty()){
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        cursor.insertText(QStringLiteral("\n\n"));
+    } else if(!cursor.block().text().isEmpty()){
+        cursor.movePosition(QTextCursor::StartOfBlock);
+        cursor.movePosition(QTextCursor::EndOfBlock,QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+    }
+    if(clean.isEmpty()){
+        cursor.insertText(QStringLiteral("===== "));
+        const int mid=cursor.position();
+        cursor.insertText(QStringLiteral(" ====="));
+        cursor.setPosition(mid);
+    } else {
+        cursor.insertText(QStringLiteral("===== %1 =====\n").arg(clean));
+    }
+    cursor.endEditBlock();
+    setTextCursor(cursor);ensureCursorVisible();
+    emit separatorInserted();
+}
+void TextEditor::contextMenuEvent(QContextMenuEvent *event) {
+    QMenu *menu=createStandardContextMenu();
+    menu->addSeparator();
+    auto insertDate=menu->addAction(Theme::icon(QStringLiteral("calendar")),QStringLiteral("插入日期分隔线"));
+    insertDate->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+D")));
+    connect(insertDate,&QAction::triggered,this,[this]{insertDateSeparator();});
+    auto timeSub=menu->addMenu(Theme::icon(QStringLiteral("calendar")),QStringLiteral("插入时间 / 小节"));
+    timeSub->addAction(QStringLiteral("插入当前时间 (yyyy-MM-dd HH:mm:ss)"),this,[this]{insertTimestamp();});
+    timeSub->addAction(QStringLiteral("插入小节分隔线 (===== 标题 =====)"),this,[this]{insertSectionSeparator();});
+    menu->exec(event->globalPos());
+    delete menu;
+}
 void TextEditor::paintLineNumbers(QPaintEvent *event) {
     QPainter painter(lineNumbers);background(painter,lineNumbers->rect());painter.setFont(numberFont(document()));
     auto block=firstVisibleBlock();int top=qRound(blockBoundingGeometry(block).translated(contentOffset()).top());

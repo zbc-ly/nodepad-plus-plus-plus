@@ -1,5 +1,9 @@
 @echo off
 setlocal
+if exist "%~dp0release\latest\nodepad+++.exe" (
+  start "" "%~dp0release\latest\nodepad+++.exe"
+  exit /b 0
+)
 if exist "%~dp0release\0.19.2-native\nodepad+++.exe" (
   start "" "%~dp0release\0.19.2-native\nodepad+++.exe"
   exit /b 0

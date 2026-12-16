@@ -50,6 +50,7 @@ private slots:
     void visualClarity();
     void themeSwitching();
     void richAndPlainLists();
+    void dateSeparatorAndOutline();
 };
 void NativeTests::initTestCase() {
     QVERIFY(QDir().mkpath(QStringLiteral(".test-workspaces")));
@@ -1442,6 +1443,126 @@ void NativeTests::richAndPlainLists(){
     QApplication::processEvents();
     QVERIFY(wrapAct->isChecked());
     QCOMPARE(wrapRich->horizontalScrollBar()->maximum(),0);
+
+    win.close();
+}
+void NativeTests::dateSeparatorAndOutline() {
+    QTemporaryDir work(QDir::current().filePath(QStringLiteral(".test-workspaces/outline-XXXXXX")));
+    const auto logPath=work.filePath(QStringLiteral("daily-log.txt"));
+    const QString sample=QStringLiteral(
+        "# YAML 配置注释不应进入 TXT 目录\n"
+        "2025-11-10 14:07:38.842 [http-nio-7032-exec-5] INFO app - 普通程序日志不应进入目录\n\n"
+        "===== 前置备忘 =====\n"
+        "前置正文\n\n"
+        "====================== 2026-10-20 日志 ======================\n"
+        "十月工作记录\n\n"
+        "====================== 2026-11-18 ======================\n"
+        "上午排查\n"
+        "===== 数据库连接池排查 =====\n"
+        "细节说明\n\n"
+        "====================== 2026-11-18 ======================\n"
+        "下午复盘\n\n"
+        "====================== 2026-12-09 ======================\n"
+        "十二月记录\n"
+    );
+    {
+        QFile f(logPath);QVERIFY(f.open(QIODevice::WriteOnly));
+        QCOMPARE(f.write(sample.toUtf8()),sample.toUtf8().size());
+    }
+
+    MainWindow win(work.path(),true);
+    win.resize(1300,820);win.show();
+    QVERIFY(win.openFile(logPath));
+    auto plain=win.current()->plain;QVERIFY(plain);
+
+    // 1. Outline sidebar is hidden by default; toggling it performs on-demand aggregation.
+    auto outlineSidebar=win.findChild<QWidget*>(QStringLiteral("outlineSidebar"));
+    auto outlineTree=win.findChild<QTreeWidget*>(QStringLiteral("outlineTree"));
+    auto outlineCount=win.findChild<QLabel*>(QStringLiteral("outlineCount"));
+    auto outlineSort=win.findChild<QToolButton*>(QStringLiteral("outlineSort"));
+    auto outlineRefresh=win.findChild<QToolButton*>(QStringLiteral("outlineRefresh"));
+    auto outlineFilter=win.findChild<QLineEdit*>(QStringLiteral("outlineFilter"));
+    auto outlineAct=win.findChild<QAction*>(QStringLiteral("outlinePanelAction"));
+    QVERIFY(outlineSidebar&&outlineTree&&outlineCount&&outlineSort&&outlineRefresh&&outlineFilter&&outlineAct);
+    QVERIFY(!outlineSidebar->isVisible());
+
+    outlineAct->trigger();
+    QApplication::processEvents();
+    QVERIFY(outlineSidebar->isVisible());
+    // 4 dates + 2 section separators = 6 entries; # comment & Java log are ignored!
+    QCOMPARE(outlineCount->text(),QStringLiteral("6 项"));
+    // Reverse order (newest month first): 2026-12, 2026-11, 2026-10, 前置章节
+    QCOMPARE(outlineTree->topLevelItemCount(),4);
+    QVERIFY(outlineTree->topLevelItem(0)->text(0).startsWith(QStringLiteral("2026-12")));
+    QVERIFY(outlineTree->topLevelItem(1)->text(0).startsWith(QStringLiteral("2026-11")));
+    // Duplicate date 2026-11-18 keeps both entries; earlier one has child section "数据库连接池排查".
+    QCOMPARE(outlineTree->topLevelItem(1)->childCount(),2);
+    QCOMPARE(outlineTree->topLevelItem(1)->child(1)->childCount(),1);
+    QCOMPARE(outlineTree->topLevelItem(1)->child(1)->child(0)->text(0),QStringLiteral("数据库连接池排查"));
+
+    // 2. Click jump navigates to exact line.
+    auto decItem=outlineTree->topLevelItem(0)->child(0);QVERIFY(decItem);
+    emit outlineTree->itemClicked(decItem,0);
+    QCOMPARE(plain->textCursor().block().text(),QStringLiteral("====================== 2026-12-09 ======================"));
+
+    // 3. Filter works in-memory without dropping entries.
+    outlineFilter->setText(QStringLiteral("数据库连接池"));
+    QApplication::processEvents();
+    QVERIFY(outlineTree->topLevelItem(0)->isHidden());
+    QVERIFY(!outlineTree->topLevelItem(1)->isHidden());
+    outlineFilter->clear();
+    QApplication::processEvents();
+    QVERIFY(!outlineTree->topLevelItem(0)->isHidden());
+
+    // 4. Sort toggle switches to chronological document order.
+    outlineSort->click();
+    QApplication::processEvents();
+    QVERIFY(outlineTree->topLevelItem(0)->text(0).startsWith(QStringLiteral("前置章节")));
+    QVERIFY(outlineTree->topLevelItem(1)->text(0).startsWith(QStringLiteral("2026-10")));
+
+    // 5. On-demand behavior: manual typing does NOT re-scan until Refresh or Save.
+    plain->moveCursor(QTextCursor::End);
+    plain->insertPlainText(QStringLiteral("\n====================== 2026-12-15 ======================\n手写条目\n"));
+    QApplication::processEvents();
+    QCOMPARE(outlineCount->text(),QStringLiteral("6 项"));
+    outlineRefresh->click();
+    QApplication::processEvents();
+    QCOMPARE(outlineCount->text(),QStringLiteral("7 项"));
+
+    // 6. Inserting date separator via helper/context action immediately updates outline & is single-step undoable.
+    plain->moveCursor(QTextCursor::End);
+    const QDate fixedDate(2026,12,16);
+    plain->insertDateSeparator(fixedDate);
+    QApplication::processEvents();
+    QVERIFY(plain->toPlainText().contains(QStringLiteral("====================== 2026-12-16 ======================")));
+    QCOMPARE(outlineCount->text(),QStringLiteral("8 项"));
+    plain->undo();
+    QVERIFY(!plain->toPlainText().contains(QStringLiteral("====================== 2026-12-16 ======================")));
+    outlineRefresh->click();
+    QCOMPARE(outlineCount->text(),QStringLiteral("7 项"));
+
+    // 7. Section separator & timestamp insertion.
+    plain->moveCursor(QTextCursor::End);
+    plain->insertSectionSeparator();
+    QVERIFY(plain->textCursor().block().text()==QStringLiteral("=====  ====="));
+    plain->insertPlainText(QStringLiteral("晚间总结"));
+    QCOMPARE(plain->textCursor().block().text(),QStringLiteral("===== 晚间总结 ====="));
+    plain->moveCursor(QTextCursor::End);
+    plain->insertPlainText(QStringLiteral("\n"));
+    plain->insertTimestamp(QDateTime(QDate(2026,12,16),QTime(10,30,45)));
+    QVERIFY(plain->toPlainText().endsWith(QStringLiteral("2026-12-16 10:30:45")));
+
+    // 8. Saving refreshes the outline automatically when panel is open.
+    QVERIFY(win.saveCurrent());
+    QCOMPARE(outlineCount->text(),QStringLiteral("8 项"));
+
+    // 9. Rich Markdown editor also supports date separator insertion & outline aggregation.
+    win.newNote(false,false);
+    auto rich=win.current()->rich;QVERIFY(rich);
+    rich->insertDateSeparator(fixedDate);
+    QApplication::processEvents();
+    QVERIFY(rich->toPlainText().contains(QStringLiteral("====================== 2026-12-16 ======================")));
+    QCOMPARE(outlineCount->text(),QStringLiteral("1 项"));
 
     win.close();
 }

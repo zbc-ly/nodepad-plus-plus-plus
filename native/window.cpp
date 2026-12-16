@@ -96,7 +96,52 @@ MainWindow::MainWindow(const QString &rootOverride,bool isolatedMode) : isolated
     tabs->installEventFilter(this);tabs->tabBar()->installEventFilter(this);
     auto editorWorkspace=new QWidget;editorWorkspace->setObjectName(t("editorWorkspace"));
     auto editorLayout=new QVBoxLayout(editorWorkspace);editorLayout->setContentsMargins(0,2,6,2);editorLayout->setSpacing(0);editorLayout->addWidget(tabs,1);
-    splitter->addWidget(sidebar);splitter->addWidget(editorWorkspace);splitter->setSizes({244,1056});splitter->setStretchFactor(1,1);setCentralWidget(splitter);
+
+    outlineSidebar=new QWidget;outlineSidebar->setObjectName(t("outlineSidebar"));outlineSidebar->setMinimumWidth(200);
+    auto outerOutline=new QVBoxLayout(outlineSidebar);outerOutline->setContentsMargins(0,2,6,2);outerOutline->setSpacing(0);
+    auto outlineCard=new QFrame;outlineCard->setObjectName(t("outlineCard"));
+    auto outlineLayout=new QVBoxLayout(outlineCard);outlineLayout->setContentsMargins(7,5,7,5);outlineLayout->setSpacing(5);
+    outerOutline->addWidget(outlineCard,1);
+    auto outlineHeader=new QHBoxLayout;outlineHeader->setContentsMargins(2,0,0,0);outlineHeader->setSpacing(3);
+    auto outlineTitle=new QLabel(t("文档目录"));outlineTitle->setObjectName(t("outlineTitle"));
+    outlineCount=new QLabel(t("0 项"));outlineCount->setObjectName(t("outlineCount"));
+    outlineHeader->addWidget(outlineTitle);outlineHeader->addWidget(outlineCount);outlineHeader->addStretch(1);
+    auto makeOutlineBtn=[&](const QString &obj,const QString &iconKey,const QString &tip,bool checkable=false){
+        auto b=new QToolButton;b->setObjectName(obj);b->setIcon(Theme::icon(iconKey));b->setToolTip(tip);b->setFixedSize(24,24);b->setCheckable(checkable);outlineHeader->addWidget(b);return b;
+    };
+    auto outlineDateBtn=makeOutlineBtn(t("outlineInsertDate"),t("calendar"),t("插入今日日期分隔线  Ctrl+Shift+D"));
+    connect(outlineDateBtn,&QToolButton::clicked,this,&MainWindow::insertDateSeparator);
+    outlineSortBtn=makeOutlineBtn(t("outlineSort"),t("sort"),t("当前：最新优先 · 点击切换为文档正序"),true);
+    outlineSortBtn->setChecked(outlineReverse);
+    connect(outlineSortBtn,&QToolButton::toggled,this,[this](bool checked){
+        outlineReverse=checked;
+        outlineSortBtn->setToolTip(checked?t("当前：最新优先 · 点击切换为文档正序"):t("当前：文档正序 · 点击切换为最新优先"));
+        refreshOutline();remember();
+    });
+    auto outlineRefreshBtn=makeOutlineBtn(t("outlineRefresh"),t("refresh"),t("重新汇总当前文件目录"));
+    connect(outlineRefreshBtn,&QToolButton::clicked,this,&MainWindow::refreshOutline);
+    auto outlineCloseBtn=makeOutlineBtn(t("outlineClose"),t("关闭"),t("关闭目录面板  Ctrl+Shift+I"));
+    connect(outlineCloseBtn,&QToolButton::clicked,this,[this]{if(outlineAction)outlineAction->setChecked(false);});
+    outlineLayout->addLayout(outlineHeader);
+    outlineFilter=new QLineEdit;outlineFilter->setObjectName(t("outlineFilter"));outlineFilter->setPlaceholderText(t("筛选日期或标题…"));
+    outlineFilter->addAction(Theme::icon(t("搜索")),QLineEdit::LeadingPosition);outlineFilter->setClearButtonEnabled(true);
+    connect(outlineFilter,&QLineEdit::textChanged,this,&MainWindow::filterOutline);
+    outlineLayout->addWidget(outlineFilter);
+    outlineTree=new QTreeWidget;outlineTree->setObjectName(t("outlineTree"));
+    outlineTree->setColumnCount(2);outlineTree->setHeaderHidden(true);outlineTree->setRootIsDecorated(true);
+    outlineTree->setUniformRowHeights(true);outlineTree->setIndentation(14);outlineTree->setTextElideMode(Qt::ElideRight);
+    outlineTree->header()->setStretchLastSection(false);
+    outlineTree->header()->setSectionResizeMode(0,QHeaderView::Stretch);
+    outlineTree->header()->setSectionResizeMode(1,QHeaderView::ResizeToContents);
+    connect(outlineTree,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem *item,int){jumpToOutlineItem(item);});
+    connect(outlineTree,&QTreeWidget::itemActivated,this,[this](QTreeWidgetItem *item,int){jumpToOutlineItem(item);});
+    outlineLayout->addWidget(outlineTree,1);
+    outlineEmpty=new QLabel(t("当前文件暂无目录\n可右键“插入日期分隔线”或“小节分隔线”"));
+    outlineEmpty->setObjectName(t("outlineEmpty"));outlineEmpty->setAlignment(Qt::AlignCenter);outlineEmpty->setWordWrap(true);outlineEmpty->hide();
+    outlineLayout->addWidget(outlineEmpty,1);
+    outlineSidebar->hide();
+
+    splitter->addWidget(sidebar);splitter->addWidget(editorWorkspace);splitter->addWidget(outlineSidebar);splitter->setSizes({244,1056,256});splitter->setStretchFactor(1,1);setCentralWidget(splitter);
     state=new QLabel(t("已就绪"));state->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);position=new QLabel;statusBar()->addWidget(state,1);statusBar()->addPermanentWidget(position);
     installEventFilter(this);
     bubbleTimer.setSingleShot(true);bubbleTimer.setInterval(45);connect(&bubbleTimer,&QTimer::timeout,this,&MainWindow::updateSelectionBubble);
@@ -294,10 +339,14 @@ void MainWindow::setupActions() {
     bar->addAction(action(insert,t("表格…"),{},[this]{auto n=current();if(!n||!n->rich)return;QDialog dialog(this);dialog.setWindowTitle(t("插入表格"));QFormLayout layout(&dialog);QSpinBox rows,cols;rows.setRange(1,100);rows.setValue(4);cols.setRange(1,30);cols.setValue(5);layout.addRow(t("行数"),&rows);layout.addRow(t("列数"),&cols);QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout.addRow(&buttons);connect(&buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);if(dialog.exec()==QDialog::Accepted)n->rich->insertTable(rows.value(),cols.value());}));
     bar->addAction(action(insert,t("代码块"),QKeySequence(t("Ctrl+Shift+K")),[this]{insertCodeBlock();}));
     bar->addAction(action(insert,t("流程图"),{},[this]{insertFlowchart();}));
+    insert->addSeparator();
+    action(insert,t("日期分隔线"),QKeySequence(t("Ctrl+Shift+D")),[this]{insertDateSeparator();});
+    action(insert,t("当前时间"),{},[this]{insertTimestamp();});
+    action(insert,t("小节分隔线"),{},[this]{insertSectionSeparator();});
     action(edit,t("复制当前代码块"),QKeySequence(t("Ctrl+Alt+C")),[this]{copyCode();});
     sourceAction=action(view,t("Markdown 源码模式"),QKeySequence(t("Ctrl+/")),[this]{toggleSource();});
     sourceAction->setCheckable(true);sourceAction->setEnabled(false);
-    action(view,t("文档大纲…"),QKeySequence(t("Ctrl+Alt+O")),[this]{showNavigator(true);});
+    action(view,t("快速大纲弹窗…"),QKeySequence(t("Ctrl+Alt+O")),[this]{showNavigator(true);});
     action(view,t("流程图预览"),QKeySequence(t("Ctrl+Shift+M")),[this]{showFlowPreview();});
     auto alerts=insert->addMenu(Theme::icon(t("警告框")),t("警告框"));for(const auto &pair:QList<QPair<QString,QString>>{{t("备注"),t("REMARK")},{t("提示"),t("NOTE")},{t("建议"),t("TIP")},{t("重要"),t("IMPORTANT")},{t("警告"),t("WARNING")},{t("危险"),t("CAUTION")}})action(alerts,pair.first,pair.second==t("WARNING")?QKeySequence(t("Ctrl+Shift+A")):QKeySequence(),[this,type=pair.second]{insertAlert(type);});
     auto alertButton=new QToolButton;alertButton->setIcon(Theme::icon(t("警告框")));alertButton->setToolTip(t("插入备注、提示、建议、重要、警告或危险框"));alertButton->setPopupMode(QToolButton::InstantPopup);alertButton->setMenu(alerts);bar->addWidget(alertButton);
@@ -329,11 +378,24 @@ void MainWindow::setupActions() {
             focusAction->setChecked(false);
         }else updateChrome();
     });
+    outlineAction=view->addAction(Theme::icon(t("outline")),t("显示文档目录"));
+    outlineAction->setObjectName(t("outlinePanelAction"));
+    outlineAction->setShortcut(QKeySequence(t("Ctrl+Shift+I")));
+    outlineAction->setCheckable(true);outlineAction->setChecked(false);
+    connect(outlineAction,&QAction::toggled,this,[this](bool checked){
+        if(checked&&focusAction->isChecked()){
+            QSignalBlocker guard(outlineAction);
+            outlineAction->setChecked(true);
+            focusAction->setChecked(false);
+        } else updateChrome();
+        if(checked)refreshOutline();
+        remember();
+    });
     focusAction=view->addAction(Theme::icon(t("focus")),t("专注编辑"));
     focusAction->setCheckable(true);focusAction->setShortcut(QKeySequence(t("F11")));
     connect(focusAction,&QAction::toggled,this,&MainWindow::updateChrome);
     connect(exitFocus,&QToolButton::clicked,focusAction,&QAction::trigger);
-    for(auto a:{sidebarAction,focusAction}){
+    for(auto a:{sidebarAction,outlineAction,focusAction}){
         auto button=new QToolButton;button->setDefaultAction(a);
         button->setToolTip(a->text()+t("  ")+a->shortcut().toString());
         button->setFixedSize(28,27);
@@ -412,11 +474,13 @@ void MainWindow::setupActions() {
 void MainWindow::updateChrome(){
     const bool focus=focusAction->isChecked();
     const bool sidebar=!focus&&sidebarAction->isChecked();
+    const bool outline=!focus&&outlineAction&&outlineAction->isChecked();
     menuWidget()->setVisible(!focus);
     statusBar()->setVisible(!focus);
     exitFocus->setVisible(focus);
     splitter->widget(0)->setVisible(sidebar);
-    splitter->widget(1)->layout()->setContentsMargins(sidebar?0:6,2,6,2);
+    if(outlineSidebar)outlineSidebar->setVisible(outline);
+    splitter->widget(1)->layout()->setContentsMargins(sidebar?0:6,2,outline?0:6,2);
     updateObjects();
     if(auto n=current())n->widget->setFocus();
 }
@@ -620,6 +684,7 @@ void MainWindow::applyTheme(Theme::Mode mode) {
     }
     if(findDialog)findDialog->refreshTheme();
     if(flowPreview)flowPreview->refreshTheme();
+    if(outlineSidebar&&outlineSidebar->isVisible())refreshOutline();
     if(tree&&tree->viewport())tree->viewport()->update();
     if(tabs&&tabs->tabBar())tabs->tabBar()->update();
     remember();
@@ -657,8 +722,16 @@ void MainWindow::restoreWorkspace() {
     const auto draftFolders=settings.value(t("draftFolders")).toMap();
     restoreGeometry(settings.value(t("geometry")).toByteArray());
     const int sidebarWidth=settings.value(t("sidebarWidth"),244).toInt();
-    splitter->setSizes({sidebarWidth,qMax(1,width()-sidebarWidth-splitter->handleWidth())});
+    const int outlineWidth=settings.value(t("outlineWidth"),256).toInt();
+    outlineReverse=settings.value(t("outlineReverse"),true).toBool();
+    if(outlineSortBtn){
+        QSignalBlocker sb(outlineSortBtn);
+        outlineSortBtn->setChecked(outlineReverse);
+        outlineSortBtn->setToolTip(outlineReverse?t("当前：最新优先 · 点击切换为文档正序"):t("当前：文档正序 · 点击切换为最新优先"));
+    }
+    splitter->setSizes({sidebarWidth,qMax(1,width()-sidebarWidth-outlineWidth-splitter->handleWidth()*2),outlineWidth});
     sidebarAction->setChecked(settings.value(t("sidebarVisible"),true).toBool());
+    if(outlineAction)outlineAction->setChecked(settings.value(t("outlineVisible"),false).toBool());
     const auto views=settings.value(t("views")).toMap();
     const auto active=settings.value(t("active")).toString();
     paths.removeDuplicates();
@@ -735,6 +808,7 @@ bool MainWindow::loadEditor(const QString &path,NoteTab *replace,int mode) {
         if(centeredLayout)n->plain->setCenteredReading(true);
         connect(n->plain,&QPlainTextEdit::cursorPositionChanged,this,&MainWindow::updateStatus);
         connect(n->plain,&QPlainTextEdit::selectionChanged,this,[this]{bubbleTimer.start();});
+        connect(n->plain,&TextEditor::separatorInserted,this,[this]{if(outlineSidebar&&outlineSidebar->isVisible())refreshOutline();});
         connect(n->plain->verticalScrollBar(),&QScrollBar::valueChanged,this,[this]{if(selectionBubble)selectionBubble->hide();});
         n->plain->viewport()->installEventFilter(this);
     } else {
@@ -744,6 +818,7 @@ bool MainWindow::loadEditor(const QString &path,NoteTab *replace,int mode) {
         n->rich->setWordWrapEnabled(wordWrap);
         connect(n->rich,&NoteEditor::problem,this,&MainWindow::report);connect(n->rich,&NoteEditor::objectChanged,this,&MainWindow::updateObjects);connect(n->rich,&QTextEdit::cursorPositionChanged,this,&MainWindow::updateStatus);
         connect(n->rich,&QTextEdit::selectionChanged,this,[this]{bubbleTimer.start();});
+        connect(n->rich,&NoteEditor::separatorInserted,this,[this]{if(outlineSidebar&&outlineSidebar->isVisible())refreshOutline();});
         connect(n->rich->verticalScrollBar(),&QScrollBar::valueChanged,this,[this]{if(selectionBubble)selectionBubble->hide();});
         n->rich->viewport()->installEventFilter(this);
         auto activate=[this,n]{if(current()==n&&!flowApplying)flowCursorTimer.start();};connect(n->rich,&QTextEdit::cursorPositionChanged,this,activate);connect(n->rich,&NoteEditor::codeBlockActivated,this,activate);
@@ -800,6 +875,7 @@ void MainWindow::activateTab(){
     sourceAction->setChecked(selected&&selected->markdownSource);
     updateObjects();updateStatus();flowCursorTimer.start();
     if(flowDock&&flowDock->isVisible())flowTimer.start();
+    if(outlineSidebar&&outlineSidebar->isVisible())refreshOutline();
     if(auto n=current())state->setText(n->autoSavePaused?t("自动保存已暂停，按 Ctrl+S 处理"):n->draft?t("临时文件：在当前工作区自动备份，Ctrl+S 保存到正式目录"):t("本地文件：")+QDir(root).relativeFilePath(n->path));
     else state->clear();
     remember();
@@ -835,7 +911,7 @@ bool MainWindow::saveTab(NoteTab *n, bool interactive) {
         else {n->autoSavePaused=true;updateTab(n);if(current()==n)state->setText(t("自动保存已暂停（按 Ctrl+S 处理）：")+error);}
         return false;
     }
-    n->layoutDirty=false;n->autoSavePaused=false;n->document()->setModified(false);updateTab(n);if(current()==n)state->setText(n->draft?t("临时文件已备份，重启后可恢复；Ctrl+S 保存到正式目录"):t("已保存到本地：")+QDir(root).relativeFilePath(n->path));remember();return true;
+    n->layoutDirty=false;n->autoSavePaused=false;n->document()->setModified(false);updateTab(n);if(current()==n){state->setText(n->draft?t("临时文件已备份，重启后可恢复；Ctrl+S 保存到正式目录"):t("已保存到本地：")+QDir(root).relativeFilePath(n->path));if(outlineSidebar&&outlineSidebar->isVisible())refreshOutline();}remember();return true;
 }
 bool MainWindow::saveCurrent(){auto n=current();if(n&&n->draft){saveAs();return !n->draft;}return saveTab(n);}
 void MainWindow::newNote(bool plain,bool temporary) {
@@ -932,7 +1008,7 @@ void MainWindow::closeTab(int index) {
         n->saveTimer->stop();disconnect(n->saveTimer,nullptr,this,nullptr);
         disconnect(n->document(),nullptr,this,nullptr);disconnect(widget,nullptr,this,nullptr);
     }
-    notes.remove(widget);tabs->removeTab(index);widget->deleteLater();delete n;remember();updateObjects();
+    notes.remove(widget);tabs->removeTab(index);widget->deleteLater();delete n;remember();updateObjects();if(outlineSidebar&&outlineSidebar->isVisible()&&tabs->count()==0)refreshOutline();
 }
 void MainWindow::remember() {
     if(isolated||changingWorkspace||root.isEmpty())return;
@@ -953,6 +1029,9 @@ void MainWindow::remember() {
     QSettings settings(stateFile,QSettings::IniFormat);
     settings.setValue(t("sidebarVisible"),sidebarAction->isChecked());
     if(!splitter->widget(0)->isHidden())settings.setValue(t("sidebarWidth"),splitter->sizes().first());
+    if(outlineAction)settings.setValue(t("outlineVisible"),outlineAction->isChecked());
+    if(outlineSidebar&&!outlineSidebar->isHidden()&&splitter->sizes().size()>=3)settings.setValue(t("outlineWidth"),splitter->sizes().at(2));
+    settings.setValue(t("outlineReverse"),outlineReverse);
     settings.setValue(t("views"),views);
     settings.setValue(t("active"),active);
     settings.setValue(t("favorites"),favorites);

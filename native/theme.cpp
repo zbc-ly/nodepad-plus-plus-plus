@@ -254,6 +254,29 @@ void drawVectorIcon(QPainter &p, const QString &kind, const QColor &strokeColor,
     } else if (kind == QStringLiteral("sidebar")) {
         p.drawRoundedRect(QRectF(3, 3, 14, 14), 2.2, 2.2);
         p.drawLine(QPointF(8, 3), QPointF(8, 17));
+    } else if (kind == QStringLiteral("outline")) {
+        p.drawRoundedRect(QRectF(3, 3, 14, 14), 2.2, 2.2);
+        p.drawLine(QPointF(12, 3), QPointF(12, 17));
+        p.drawLine(QPointF(5.5, 6.8), QPointF(9.8, 6.8));
+        p.drawLine(QPointF(5.5, 10.0), QPointF(9.8, 10.0));
+        p.drawLine(QPointF(5.5, 13.2), QPointF(8.6, 13.2));
+    } else if (kind == QStringLiteral("calendar")) {
+        p.drawRoundedRect(QRectF(3, 4.5, 14, 12.5), 2.0, 2.0);
+        p.drawLine(QPointF(3, 8.6), QPointF(17, 8.6));
+        p.drawLine(QPointF(6.8, 2.6), QPointF(6.8, 5.4));
+        p.drawLine(QPointF(13.2, 2.6), QPointF(13.2, 5.4));
+        p.drawLine(QPointF(6.5, 12.2), QPointF(13.5, 12.2));
+    } else if (kind == QStringLiteral("refresh")) {
+        p.drawArc(QRectF(4, 4, 12, 12), 45 * 16, 285 * 16);
+        p.drawLine(QPointF(14.6, 3.6), QPointF(14.8, 7.6));
+        p.drawLine(QPointF(14.8, 7.6), QPointF(10.8, 7.2));
+    } else if (kind == QStringLiteral("sort")) {
+        p.drawLine(QPointF(6.8, 4.0), QPointF(6.8, 16.0));
+        p.drawLine(QPointF(4.2, 6.8), QPointF(6.8, 4.0));
+        p.drawLine(QPointF(9.4, 6.8), QPointF(6.8, 4.0));
+        p.drawLine(QPointF(13.2, 4.0), QPointF(13.2, 16.0));
+        p.drawLine(QPointF(10.6, 13.2), QPointF(13.2, 16.0));
+        p.drawLine(QPointF(15.8, 13.2), QPointF(13.2, 16.0));
     } else if (kind == QStringLiteral("edit")) {
         p.drawLine(QPointF(5, 15), QPointF(15, 5)); p.drawLine(QPointF(5, 15), QPointF(4, 18));
         p.drawLine(QPointF(4, 18), QPointF(7, 17)); p.drawLine(QPointF(13, 5), QPointF(15, 7));
@@ -410,14 +433,16 @@ QToolButton#themeToggleButton:hover { background:#e6f0ea; border-color:#bdd0c5; 
 
 QLabel#contextBadge, QLabel#imageDisplayInfo { background:#e3efe8; color:#23513a; border:1px solid #c8ddd1; border-radius:6px; padding:3px 8px; font-weight:600; font-size:11px; }
 
-QWidget#workspaceSidebar, QWidget#editorWorkspace { background:#eef2f0; }
-QFrame#sidebarCard { background:#f8faf9; border:1px solid #dce4df; border-radius:12px; }
-QLabel#workspaceName { color:#202e27; font-weight:600; font-size:13px; padding:0; }
+QWidget#workspaceSidebar, QWidget#editorWorkspace, QWidget#outlineSidebar { background:#eef2f0; }
+QFrame#sidebarCard, QFrame#outlineCard { background:#f8faf9; border:1px solid #dce4df; border-radius:12px; }
+QLabel#workspaceName, QLabel#outlineTitle { color:#202e27; font-weight:600; font-size:13px; padding:0; }
+QLabel#outlineCount { color:#5d7066; background:#e6efe9; border:1px solid #d2dfd8; border-radius:9px; padding:1px 7px; font-size:11px; font-weight:600; }
+QLabel#outlineEmpty { color:#6c7d74; font-size:12px; padding:18px 12px; }
 
 QLineEdit { background:#ffffff; color:#202b25; border:1px solid #d5dfd9; border-radius:8px; padding:6px 10px; selection-background-color:#d4e6dc; selection-color:#193527; }
 QLineEdit:focus { border-color:#569073; background:#ffffff; }
-QLineEdit#workspaceSearch { background:#ffffff; border:1px solid #d8e2dc; border-radius:6px; padding:4px 6px; }
-QLineEdit#workspaceSearch:focus { border-color:#569073; }
+QLineEdit#workspaceSearch, QLineEdit#outlineFilter { background:#ffffff; border:1px solid #d8e2dc; border-radius:6px; padding:4px 6px; }
+QLineEdit#workspaceSearch:focus, QLineEdit#outlineFilter:focus { border-color:#569073; }
 
 QTreeView, QListWidget { border:0; background:transparent; outline:0; color:#28352e; }
 QTreeView::item { height:25px; border:0; border-radius:5px; padding:0 3px; margin:1px 0; }
@@ -548,14 +573,16 @@ QToolButton#themeToggleButton:hover { background:#232730; border-color:#3b4250; 
 
 QLabel#contextBadge, QLabel#imageDisplayInfo { background:#192b23; color:#84d9ae; border:1px solid #2b4d3d; border-radius:6px; padding:3px 8px; font-weight:600; font-size:11px; }
 
-QWidget#workspaceSidebar, QWidget#editorWorkspace { background:#111215; }
-QFrame#sidebarCard { background:#15171c; border:1px solid #22262e; border-radius:12px; }
-QLabel#workspaceName { color:#eceff4; font-weight:600; font-size:13px; padding:0; }
+QWidget#workspaceSidebar, QWidget#editorWorkspace, QWidget#outlineSidebar { background:#111215; }
+QFrame#sidebarCard, QFrame#outlineCard { background:#15171c; border:1px solid #22262e; border-radius:12px; }
+QLabel#workspaceName, QLabel#outlineTitle { color:#eceff4; font-weight:600; font-size:13px; padding:0; }
+QLabel#outlineCount { color:#8fdab4; background:#192821; border:1px solid #284738; border-radius:9px; padding:1px 7px; font-size:11px; font-weight:600; }
+QLabel#outlineEmpty { color:#7f8896; font-size:12px; padding:18px 12px; }
 
 QLineEdit { background:#111317; color:#e4e8ef; border:1px solid #282c35; border-radius:8px; padding:6px 10px; selection-background-color:#264c3b; selection-color:#f2f7f4; }
 QLineEdit:focus { border-color:#4b8f6e; background:#0e1014; }
-QLineEdit#workspaceSearch { background:#111318; border:1px solid #262a33; border-radius:6px; padding:4px 6px; }
-QLineEdit#workspaceSearch:focus { border-color:#4b8f6e; }
+QLineEdit#workspaceSearch, QLineEdit#outlineFilter { background:#111318; border:1px solid #262a33; border-radius:6px; padding:4px 6px; }
+QLineEdit#workspaceSearch:focus, QLineEdit#outlineFilter:focus { border-color:#4b8f6e; }
 
 QTreeView, QListWidget { border:0; background:transparent; outline:0; color:#cfd5df; }
 QTreeView::item { height:25px; border:0; border-radius:5px; padding:0 3px; margin:1px 0; }
@@ -688,6 +715,10 @@ QIcon icon(const QString &name) {
     else if (name.contains(QStringLiteral("回收站")) || name.contains(QStringLiteral("删除"))) kind = QStringLiteral("trash");
     else if (name.contains(QStringLiteral("重命名"))) kind = QStringLiteral("edit");
     else if (name.contains(QStringLiteral("文件树"))) kind = QStringLiteral("sidebar");
+    else if (name == QStringLiteral("outline") || name.contains(QStringLiteral("文档目录")) || name.contains(QStringLiteral("大纲"))) kind = QStringLiteral("outline");
+    else if (name == QStringLiteral("calendar") || name.contains(QStringLiteral("日期")) || name.contains(QStringLiteral("时间"))) kind = QStringLiteral("calendar");
+    else if (name == QStringLiteral("refresh") || name.contains(QStringLiteral("刷新"))) kind = QStringLiteral("refresh");
+    else if (name == QStringLiteral("sort") || name.contains(QStringLiteral("排序"))) kind = QStringLiteral("sort");
     else if (name.contains(QStringLiteral("目录")) || name.contains(QStringLiteral("工作区")) || name == QStringLiteral("folder")) kind = QStringLiteral("folder");
     else if (name.contains(QStringLiteral("打开文件")) || name == QStringLiteral("file")) kind = QStringLiteral("file-md");
     if (kind.isEmpty()) return {};

@@ -2,10 +2,109 @@
 
 namespace {
 QString t(const char *s){return QString::fromUtf8(s);}
-void selectCursor(NoteTab *n,const QTextCursor &cursor){
-    if(n->rich){n->rich->setTextCursor(cursor);n->rich->ensureCursorVisible();}
-    else {n->plain->setTextCursor(cursor);n->plain->ensureCursorVisible();}
+struct OutlineEntry {
+    enum Kind { Heading, DateSeparator, SectionSeparator };
+    Kind kind = Heading;
+    int level = 1;
+    int position = 0;
+    int lineNumber = 1;
+    QString title;
+    QString group;
+};
+QVector<OutlineEntry> collectOutline(NoteTab *n){
+    QVector<OutlineEntry> entries;
+    if(!n||!n->document())return entries;
+    const QRegularExpression dateSep(t("^={3,}\\s*(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})(?:\\s+日志)?\\s*={3,}$"));
+    const QRegularExpression sectionSep(t("^={3,}\\s*([^=\\r\\n]+?)\\s*={3,}$"));
+    const QRegularExpression heading(t("^ {0,3}(#{1,6})\\s+(.+)$"));
+    const QRegularExpression fence(t("^ {0,3}(`{3,}|~{3,})(.*)$"));
+    const bool isMarkdown=n->rich||n->markdownSource;
+    QString marker;
+    for(auto b=n->document()->begin();b.isValid();b=b.next()){
+        const QString raw=b.text();
+        const QString trimmed=raw.trimmed();
+        if(n->plain&&isMarkdown){
+            const auto f=fence.match(raw);
+            if(f.hasMatch()){
+                if(marker.isEmpty())marker=f.captured(1);
+                else if(f.captured(1).startsWith(marker)&&f.captured(2).trimmed().isEmpty())marker.clear();
+                continue;
+            }
+            if(!marker.isEmpty())continue;
+        }
+        if(n->rich){
+            QTextCursor c(b);
+            auto frame=c.currentFrame();
+            bool inCode=false;
+            while(frame){
+                if(frame->frameFormat().stringProperty(NoteEditor::SpecialKind)==t("code")){inCode=true;break;}
+                frame=frame->parentFrame();
+            }
+            if(inCode)continue;
+        }
+        if(trimmed.startsWith(u'=')){
+            const auto dm=dateSep.match(trimmed);
+            if(dm.hasMatch()){
+                const int year=dm.captured(1).toInt();
+                const int month=dm.captured(2).toInt();
+                const int day=dm.captured(3).toInt();
+                if(QDate::isValid(year,month,day)){
+                    const QString monthStr=QStringLiteral("%1-%2").arg(year,4,10,QChar(u'0')).arg(month,2,10,QChar(u'0'));
+                    const QString dateStr=QStringLiteral("%1-%2").arg(monthStr).arg(day,2,10,QChar(u'0'));
+                    entries.append({OutlineEntry::DateSeparator,1,b.position(),b.blockNumber()+1,dateStr,monthStr});
+                    continue;
+                }
+            }
+            const auto sm=sectionSep.match(trimmed);
+            if(sm.hasMatch()){
+                const QString label=sm.captured(1).trimmed();
+                if(!label.isEmpty()){
+                    entries.append({OutlineEntry::SectionSeparator,2,b.position(),b.blockNumber()+1,label,{}});
+                    continue;
+                }
+            }
+        }
+        if(n->rich){
+            const int level=b.blockFormat().headingLevel();
+            if(level>0&&!trimmed.isEmpty())entries.append({OutlineEntry::Heading,level,b.position(),b.blockNumber()+1,trimmed,{}});
+        }else if(isMarkdown){
+            const auto h=heading.match(raw);
+            if(h.hasMatch())entries.append({OutlineEntry::Heading,int(h.capturedLength(1)),b.position(),b.blockNumber()+1,h.captured(2).trimmed(),{}});
+        }
+    }
+    return entries;
+}
+void selectCursor(NoteTab *n,const QTextCursor &cursor,bool alignTop=false){
+    if(n->rich){
+        n->rich->setTextCursor(cursor);
+        n->rich->ensureCursorVisible();
+        if(alignTop){
+            const int dy=n->rich->cursorRect(cursor).top()-28;
+            auto bar=n->rich->verticalScrollBar();
+            bar->setValue(qBound(bar->minimum(),bar->value()+dy,bar->maximum()));
+        }
+    }else {
+        n->plain->setTextCursor(cursor);
+        if(alignTop){
+            n->plain->centerCursor();
+            const int lineH=qMax(1,n->plain->fontMetrics().lineSpacing());
+            const int dy=n->plain->cursorRect(cursor).top()-lineH*2;
+            auto bar=n->plain->verticalScrollBar();
+            bar->setValue(qBound(bar->minimum(),bar->value()+dy/lineH,bar->maximum()));
+        }else n->plain->ensureCursorVisible();
+    }
     n->widget->setFocus();
+}
+bool applyTreeFilter(QTreeWidgetItem *item,const QString &query){
+    const bool selfMatch=query.isEmpty()||item->text(0).contains(query,Qt::CaseInsensitive)||item->text(1).contains(query,Qt::CaseInsensitive);
+    bool childMatch=false;
+    for(int i=0;i<item->childCount();++i){
+        if(applyTreeFilter(item->child(i),query))childMatch=true;
+    }
+    const bool visible=selfMatch||childMatch;
+    item->setHidden(!visible);
+    if(!query.isEmpty()&&childMatch)item->setExpanded(true);
+    return visible;
 }
 }
 void MainWindow::restorePosition(NoteTab *n){
@@ -54,26 +153,12 @@ void MainWindow::showNavigator(bool outline){
         list.setCurrentRow(first);
     };
     if(outline){
-        const QRegularExpression heading(t("^ {0,3}(#{1,6})\\s+(.+)$"));
-        const QRegularExpression fence(t("^ {0,3}(`{3,}|~{3,})(.*)$"));
-        QString marker;
-        for(auto b=n->document()->begin();b.isValid();b=b.next()){
-            int level=b.blockFormat().headingLevel();QString title=b.text();
-            if(n->plain){
-                auto f=fence.match(title);
-                if(f.hasMatch()){
-                    if(marker.isEmpty())marker=f.captured(1);
-                    else if(f.captured(1).startsWith(marker)&&f.captured(2).trimmed().isEmpty())marker.clear();
-                    continue;
-                }
-                if(!marker.isEmpty())continue;
-                auto h=heading.match(title);level=h.capturedLength(1);title=h.captured(2);
-            }
-            if(level<=0)continue;
-            auto item=new QListWidgetItem(QString((level-1)*3,u' ')+title,&list);
-            item->setData(Qt::UserRole,b.position());
+        const auto entries=collectOutline(n);
+        for(const auto &e:entries){
+            auto item=new QListWidgetItem(QString(qMax(0,e.level-1)*3,u' ')+e.title,&list);
+            item->setData(Qt::UserRole,e.position);
         }
-        if(!list.count()){state->setText(t("当前文档没有标题"));return;}
+        if(!list.count()){state->setText(t("当前文档没有标题或分隔线"));return;}
         refresh();
     }else{
         auto watcher=new QFutureWatcher<QStringList>(&dialog);
@@ -113,7 +198,163 @@ void MainWindow::showNavigator(bool outline){
         const auto pinned=item->data(Qt::UserRole).toString();
         openFile(QDir(root).filePath(pinned.isEmpty()?item->text():pinned));return;
     }
-    QTextCursor cursor(n->document());cursor.setPosition(list.currentItem()->data(Qt::UserRole).toInt());selectCursor(n,cursor);
+    QTextCursor cursor(n->document());cursor.setPosition(list.currentItem()->data(Qt::UserRole).toInt());selectCursor(n,cursor,true);
+}
+void MainWindow::insertDateSeparator(){
+    auto n=current();if(!n)return;
+    if(n->rich){n->rich->insertDateSeparator();n->rich->setFocus();}
+    else if(n->plain){n->plain->insertDateSeparator();n->plain->setFocus();}
+}
+void MainWindow::insertTimestamp(){
+    auto n=current();if(!n)return;
+    if(n->rich){n->rich->insertTimestamp();n->rich->setFocus();}
+    else if(n->plain){n->plain->insertTimestamp();n->plain->setFocus();}
+}
+void MainWindow::insertSectionSeparator(){
+    auto n=current();if(!n)return;
+    if(n->rich){n->rich->insertSectionSeparator();n->rich->setFocus();}
+    else if(n->plain){n->plain->insertSectionSeparator();n->plain->setFocus();}
+}
+void MainWindow::refreshOutline(){
+    if(!outlineTree)return;
+    outlineTree->clear();
+    auto n=current();
+    const auto entries=collectOutline(n);
+    if(outlineCount)outlineCount->setText(t("%1 项").arg(entries.size()));
+    const bool empty=entries.isEmpty();
+    outlineTree->setVisible(!empty);
+    if(outlineEmpty)outlineEmpty->setVisible(empty);
+    if(empty)return;
+
+    const bool dark=Theme::isDark();
+    const QColor lineColor=dark?QColor(QStringLiteral("#6e7787")):QColor(QStringLiteral("#7b8c83"));
+    const QColor groupColor=dark?QColor(QStringLiteral("#8ad8b0")):QColor(QStringLiteral("#1f573d"));
+    QFont lineFont(QStringLiteral("Consolas"),8);
+    QFont groupFont=outlineTree->font();groupFont.setBold(true);
+
+    auto decorateEntry=[&](QTreeWidgetItem *item,const OutlineEntry &e){
+        item->setText(0,e.title);
+        item->setText(1,QStringLiteral("L%1").arg(e.lineNumber));
+        item->setTextAlignment(1,Qt::AlignRight|Qt::AlignVCenter);
+        item->setForeground(1,lineColor);
+        item->setFont(1,lineFont);
+        item->setData(0,Qt::UserRole,e.position);
+        item->setData(0,Qt::UserRole+1,e.lineNumber);
+        item->setToolTip(0,QStringLiteral("%1  (第 %2 行)").arg(e.title).arg(e.lineNumber));
+    };
+
+    bool hasDates=false;
+    for(const auto &e:entries)if(e.kind==OutlineEntry::DateSeparator){hasDates=true;break;}
+
+    if(hasDates){
+        struct DateBucket {
+            OutlineEntry entry;
+            QVector<OutlineEntry> children;
+        };
+        struct MonthBucket {
+            QString month;
+            QVector<DateBucket> dates;
+        };
+        QVector<OutlineEntry> leading;
+        QVector<MonthBucket> months;
+        QHash<QString,int> monthIndex;
+        DateBucket *lastDate=nullptr;
+
+        for(const auto &e:entries){
+            if(e.kind==OutlineEntry::DateSeparator){
+                int idx=monthIndex.value(e.group,-1);
+                if(idx<0){
+                    idx=months.size();
+                    monthIndex.insert(e.group,idx);
+                    months.append({e.group,{}});
+                }
+                months[idx].dates.append({e,{}});
+                lastDate=&months[idx].dates.last();
+            } else if(lastDate){
+                lastDate->children.append(e);
+            } else {
+                leading.append(e);
+            }
+        }
+
+        auto addLeading=[&]{
+            if(leading.isEmpty())return;
+            auto groupItem=new QTreeWidgetItem(outlineTree);
+            groupItem->setText(0,t("前置章节 (%1)").arg(leading.size()));
+            groupItem->setFont(0,groupFont);groupItem->setForeground(0,groupColor);
+            groupItem->setData(0,Qt::UserRole,-1);
+            for(const auto &e:leading){
+                auto child=new QTreeWidgetItem(groupItem);
+                decorateEntry(child,e);
+            }
+            groupItem->setExpanded(entries.size()<=25);
+        };
+        auto addMonth=[&](const MonthBucket &mb,bool expand){
+            auto monthItem=new QTreeWidgetItem(outlineTree);
+            monthItem->setText(0,QStringLiteral("%1  (%2)").arg(mb.month).arg(mb.dates.size()));
+            monthItem->setFont(0,groupFont);monthItem->setForeground(0,groupColor);
+            monthItem->setData(0,Qt::UserRole,-1);
+            const int dCount=mb.dates.size();
+            for(int i=0;i<dCount;++i){
+                const auto &db=mb.dates.at(outlineReverse?(dCount-1-i):i);
+                auto dateItem=new QTreeWidgetItem(monthItem);
+                decorateEntry(dateItem,db.entry);
+                for(const auto &sub:db.children){
+                    auto subItem=new QTreeWidgetItem(dateItem);
+                    decorateEntry(subItem,sub);
+                }
+                if(!db.children.isEmpty())dateItem->setExpanded(true);
+            }
+            monthItem->setExpanded(expand);
+        };
+
+        if(!outlineReverse)addLeading();
+        const int mCount=months.size();
+        for(int i=0;i<mCount;++i){
+            const auto &mb=months.at(outlineReverse?(mCount-1-i):i);
+            const bool expand=(entries.size()<=25)||(outlineReverse?i==0:i==mCount-1);
+            addMonth(mb,expand);
+        }
+        if(outlineReverse)addLeading();
+    } else {
+        if(outlineReverse){
+            for(int i=entries.size()-1;i>=0;--i){
+                const auto &e=entries.at(i);
+                auto item=new QTreeWidgetItem(outlineTree);
+                decorateEntry(item,e);
+                if(e.level>1)item->setText(0,QString((e.level-1)*2,u' ')+e.title);
+            }
+        } else {
+            QVector<QPair<int,QTreeWidgetItem*>> stack;
+            for(const auto &e:entries){
+                while(!stack.isEmpty()&&stack.last().first>=e.level)stack.removeLast();
+                auto item=stack.isEmpty()?new QTreeWidgetItem(outlineTree):new QTreeWidgetItem(stack.last().second);
+                decorateEntry(item,e);
+                stack.append({e.level,item});
+            }
+            outlineTree->expandAll();
+        }
+    }
+    if(outlineFilter&&!outlineFilter->text().trimmed().isEmpty())filterOutline();
+}
+void MainWindow::filterOutline(){
+    if(!outlineTree||!outlineFilter)return;
+    const QString query=outlineFilter->text().trimmed();
+    for(int i=0;i<outlineTree->topLevelItemCount();++i)applyTreeFilter(outlineTree->topLevelItem(i),query);
+}
+void MainWindow::jumpToOutlineItem(QTreeWidgetItem *item){
+    if(!item)return;
+    const int pos=item->data(0,Qt::UserRole).toInt();
+    if(pos<0){
+        item->setExpanded(!item->isExpanded());
+        return;
+    }
+    auto n=current();if(!n||!n->document())return;
+    QTextCursor cursor(n->document());
+    cursor.setPosition(qBound(0,pos,qMax(0,n->document()->characterCount()-1)));
+    selectCursor(n,cursor,true);
+    const int line=cursor.blockNumber()+1;
+    state->setText(t("已跳转到第 %1 行").arg(line));
 }
 void MainWindow::copyCode(){
     auto n=current();if(!n)return;
