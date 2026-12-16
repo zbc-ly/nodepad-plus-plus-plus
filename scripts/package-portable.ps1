@@ -12,7 +12,7 @@ if (!(Test-Path -LiteralPath $releaseExe) -or (Get-FileHash -LiteralPath $builtE
 $portableRoot = Join-Path $projectRoot "release/nodepad+++-${version}-portable"
 New-Item -ItemType Directory -Force -Path $portableRoot | Out-Null
 foreach ($entry in Get-ChildItem -LiteralPath $releaseRoot) {
-    if ($entry.Name -eq 'nodepad-workspace.json') { continue }
+    if ($entry.Name -in @('nodepad-workspace.json','nodepad-ai.json')) { continue }
     Copy-Item -LiteralPath $entry.FullName -Destination $portableRoot -Recurse -Force
 }
 $instructions = @"
@@ -29,8 +29,8 @@ Your last workspace path is stored beside the EXE in nodepad-workspace.json.
 "@
 [IO.File]::WriteAllText((Join-Path $portableRoot 'START-HERE.txt'), $instructions, [Text.UTF8Encoding]::new($false))
 $zipPath = Join-Path $projectRoot "release/nodepad+++-${version}-portable-Windows-x64.zip"
-# Exclude the machine's workspace locator from the distributable archive, even on subsequent runs.
-$archiveFiles = Get-ChildItem -LiteralPath $portableRoot | Where-Object { $_.Name -ne 'nodepad-workspace.json' }
+# Exclude machine-local workspace locator and encrypted AI credentials from the distributable archive.
+$archiveFiles = Get-ChildItem -LiteralPath $portableRoot | Where-Object { $_.Name -notin @('nodepad-workspace.json','nodepad-ai.json') }
 Compress-Archive -LiteralPath $archiveFiles.FullName -DestinationPath $zipPath -Force
 # Verify both EXEs and each source snapshot before installing the shortcut.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -38,6 +38,7 @@ foreach ($package in @($zipPath,(Join-Path $projectRoot "release/nodepad+++-$ver
     $zip = [IO.Compression.ZipFile]::OpenRead($package)
     try {
         if ($zip.GetEntry('nodepad-workspace.json')) {throw 'Workspace locator in distribution'}
+        if ($zip.GetEntry('nodepad-ai.json')) {throw 'AI credentials in distribution'}
         $exeStream = $zip.GetEntry('nodepad+++.exe').Open()
         try {
             if ((Get-FileHash -InputStream $exeStream).Hash -ne (Get-FileHash -LiteralPath $builtExe).Hash) {throw 'Executable mismatch'}
@@ -89,7 +90,7 @@ if (!(Test-Path -LiteralPath (Join-Path $portableRoot 'nodepad-workspace.json'))
 $latestRoot = Join-Path $projectRoot 'release/latest'
 New-Item -ItemType Directory -Force -Path $latestRoot | Out-Null
 foreach ($entry in Get-ChildItem -LiteralPath $portableRoot) {
-    if ($entry.Name -eq 'nodepad-workspace.json') { continue }
+    if ($entry.Name -in @('nodepad-workspace.json','nodepad-ai.json')) { continue }
     Copy-Item -LiteralPath $entry.FullName -Destination $latestRoot -Recurse -Force
 }
 if (!(Test-Path -LiteralPath (Join-Path $latestRoot 'nodepad-workspace.json'))) {

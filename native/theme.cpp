@@ -280,6 +280,28 @@ void drawVectorIcon(QPainter &p, const QString &kind, const QColor &strokeColor,
     } else if (kind == QStringLiteral("edit")) {
         p.drawLine(QPointF(5, 15), QPointF(15, 5)); p.drawLine(QPointF(5, 15), QPointF(4, 18));
         p.drawLine(QPointF(4, 18), QPointF(7, 17)); p.drawLine(QPointF(13, 5), QPointF(15, 7));
+    } else if (kind == QStringLiteral("ai")) {
+        const QColor sparkCol = disabled ? strokeColor : (dark ? QColor(QStringLiteral("#84e0b5")) : QColor(QStringLiteral("#276a4a")));
+        p.setPen(QPen(sparkCol, 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        QPainterPath star;
+        star.moveTo(9.0, 2.8);
+        star.quadTo(9.0, 9.0, 15.2, 9.0);
+        star.quadTo(9.0, 9.0, 9.0, 15.2);
+        star.quadTo(9.0, 9.0, 2.8, 9.0);
+        star.quadTo(9.0, 9.0, 9.0, 2.8);
+        p.fillPath(star, dark ? QColor(132, 224, 181, 42) : QColor(39, 106, 74, 28));
+        p.drawPath(star);
+        p.drawLine(QPointF(15.2, 13.0), QPointF(15.2, 17.2));
+        p.drawLine(QPointF(13.1, 15.1), QPointF(17.3, 15.1));
+    } else if (kind == QStringLiteral("settings")) {
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(10, 10), 2.8, 2.8);
+        p.drawEllipse(QPointF(10, 10), 5.6, 5.6);
+        for (int i = 0; i < 8; ++i) {
+            const qreal a = i * 0.7853981633974483;
+            const qreal c = std::cos(a), s = std::sin(a);
+            p.drawLine(QPointF(10 + c * 5.6, 10 + s * 5.6), QPointF(10 + c * 7.6, 10 + s * 7.6));
+        }
     } else if (kind == QStringLiteral("bold") || kind == QStringLiteral("italic")) {
         QFont font(QStringLiteral("Segoe UI")); font.setPixelSize(14);
         font.setWeight(kind == QStringLiteral("bold") ? QFont::Bold : QFont::DemiBold);
@@ -433,9 +455,25 @@ QToolButton#themeToggleButton:hover { background:#e6f0ea; border-color:#bdd0c5; 
 
 QLabel#contextBadge, QLabel#imageDisplayInfo { background:#e3efe8; color:#23513a; border:1px solid #c8ddd1; border-radius:6px; padding:3px 8px; font-weight:600; font-size:11px; }
 
-QWidget#workspaceSidebar, QWidget#editorWorkspace, QWidget#outlineSidebar { background:#eef2f0; }
-QFrame#sidebarCard, QFrame#outlineCard { background:#f8faf9; border:1px solid #dce4df; border-radius:12px; }
-QLabel#workspaceName, QLabel#outlineTitle { color:#202e27; font-weight:600; font-size:13px; padding:0; }
+QWidget#workspaceSidebar, QWidget#editorWorkspace, QWidget#outlineSidebar, QWidget#aiSidebar { background:#eef2f0; }
+QFrame#sidebarCard, QFrame#outlineCard, QFrame#aiCard { background:#f8faf9; border:1px solid #dce4df; border-radius:12px; }
+QLabel#workspaceName, QLabel#outlineTitle, QLabel#aiTitle { color:#202e27; font-weight:600; font-size:13px; padding:0; }
+QLabel#aiContextHint, QLabel#aiStatusLabel, QLabel#aiSettingsHint { color:#5d7066; font-size:11px; }
+QLabel#aiTestStatus { color:#235e41; font-size:11.5px; }
+QLabel#aiTestStatus[error="true"] { color:#b83a3a; }
+QTextBrowser#aiChatView { background:#ffffff; border:1px solid #dce5df; border-radius:8px; padding:4px; }
+QPlainTextEdit#aiInput { background:#ffffff; color:#1f2d26; border:1px solid #d5dfd9; border-radius:8px; padding:6px 8px; }
+QPlainTextEdit#aiInput:focus { border-color:#569073; }
+QPushButton#aiPrimaryBtn { background:#2c684b; color:#ffffff; border:1px solid #24583f; font-weight:600; padding:4px 12px; }
+QPushButton#aiPrimaryBtn:hover { background:#24583f; }
+QPushButton#aiStopBtn { background:#fbeaea; color:#a13333; border:1px solid #e3b4b4; font-weight:600; padding:4px 10px; }
+QPushButton#aiStopBtn:hover { background:#f6d9d9; }
+QPushButton#aiGenFlowBtn { background:#edf5f0; color:#1f5239; border:1px solid #c3d9cd; font-weight:600; padding:4px 9px; font-size:11px; }
+QPushButton#aiGenFlowBtn:hover { background:#dfeee6; }
+QPushButton#aiFixFlowBtn { background:#fff3e6; color:#9c4d10; border:1px solid #ebc9a4; font-weight:600; padding:4px 9px; font-size:11px; }
+QPushButton#aiFixFlowBtn:hover { background:#fde7cf; }
+QToolButton#bubbleAiBtn { color:#1c563a; font-weight:600; }
+QTabWidget#aiSettingsTabs::pane { border:1px solid #d6e0da; border-radius:10px; background:#f8faf9; top:-1px; }
 QLabel#outlineCount { color:#5d7066; background:#e6efe9; border:1px solid #d2dfd8; border-radius:9px; padding:1px 7px; font-size:11px; font-weight:600; }
 QLabel#outlineEmpty { color:#6c7d74; font-size:12px; padding:18px 12px; }
 
@@ -573,9 +611,25 @@ QToolButton#themeToggleButton:hover { background:#232730; border-color:#3b4250; 
 
 QLabel#contextBadge, QLabel#imageDisplayInfo { background:#192b23; color:#84d9ae; border:1px solid #2b4d3d; border-radius:6px; padding:3px 8px; font-weight:600; font-size:11px; }
 
-QWidget#workspaceSidebar, QWidget#editorWorkspace, QWidget#outlineSidebar { background:#111215; }
-QFrame#sidebarCard, QFrame#outlineCard { background:#15171c; border:1px solid #22262e; border-radius:12px; }
-QLabel#workspaceName, QLabel#outlineTitle { color:#eceff4; font-weight:600; font-size:13px; padding:0; }
+QWidget#workspaceSidebar, QWidget#editorWorkspace, QWidget#outlineSidebar, QWidget#aiSidebar { background:#111215; }
+QFrame#sidebarCard, QFrame#outlineCard, QFrame#aiCard { background:#15171c; border:1px solid #22262e; border-radius:12px; }
+QLabel#workspaceName, QLabel#outlineTitle, QLabel#aiTitle { color:#eceff4; font-weight:600; font-size:13px; padding:0; }
+QLabel#aiContextHint, QLabel#aiStatusLabel, QLabel#aiSettingsHint { color:#8892a2; font-size:11px; }
+QLabel#aiTestStatus { color:#7ce0ad; font-size:11.5px; }
+QLabel#aiTestStatus[error="true"] { color:#f47c7c; }
+QTextBrowser#aiChatView { background:#0d0f13; border:1px solid #242933; border-radius:8px; padding:4px; }
+QPlainTextEdit#aiInput { background:#101217; color:#e4e8ef; border:1px solid #282c35; border-radius:8px; padding:6px 8px; }
+QPlainTextEdit#aiInput:focus { border-color:#4b8f6e; }
+QPushButton#aiPrimaryBtn { background:#256347; color:#ffffff; border:1px solid #327d5b; font-weight:600; padding:4px 12px; }
+QPushButton#aiPrimaryBtn:hover { background:#2c7353; }
+QPushButton#aiStopBtn { background:#331c1e; color:#f49191; border:1px solid #633337; font-weight:600; padding:4px 10px; }
+QPushButton#aiStopBtn:hover { background:#422326; }
+QPushButton#aiGenFlowBtn { background:#182b22; color:#84ddb0; border:1px solid #2c523f; font-weight:600; padding:4px 9px; font-size:11px; }
+QPushButton#aiGenFlowBtn:hover { background:#20392d; }
+QPushButton#aiFixFlowBtn { background:#332414; color:#f2b66d; border:1px solid #634521; font-weight:600; padding:4px 9px; font-size:11px; }
+QPushButton#aiFixFlowBtn:hover { background:#422f1a; }
+QToolButton#bubbleAiBtn { color:#88e2b5; font-weight:600; }
+QTabWidget#aiSettingsTabs::pane { border:1px solid #252a34; border-radius:10px; background:#15171c; top:-1px; }
 QLabel#outlineCount { color:#8fdab4; background:#192821; border:1px solid #284738; border-radius:9px; padding:1px 7px; font-size:11px; font-weight:600; }
 QLabel#outlineEmpty { color:#7f8896; font-size:12px; padding:18px 12px; }
 
@@ -695,6 +749,7 @@ QIcon icon(const QString &name) {
         || name == QStringLiteral("bold") || name == QStringLiteral("italic") || name == QStringLiteral("code")
         || name == QStringLiteral("check")
         || name == QStringLiteral("focus") || name == QStringLiteral("page-card") || name == QStringLiteral("chevron-up") || name == QStringLiteral("chevron-down")
+        || name == QStringLiteral("ai") || name == QStringLiteral("settings") || name == QStringLiteral("trash") || name == QStringLiteral("edit") || name == QStringLiteral("flow")
         || name == QStringLiteral("theme-light") || name == QStringLiteral("theme-dark") || name == QStringLiteral("plus")) kind = name;
     else if (name.contains(QStringLiteral("关闭"))) kind = QStringLiteral("close");
     else if (name.contains(QStringLiteral("新建笔记"))) kind = QStringLiteral("new");

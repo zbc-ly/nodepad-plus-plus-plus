@@ -5,6 +5,12 @@
 #include "flowpreview.h"
 #include "finddialog.h"
 #include "theme.h"
+#include "ai_types.h"
+#include "ai_config.h"
+#include "ai_client.h"
+#include "ai_panel.h"
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QtTest>
 class TestEditor : public NoteEditor { public: using NoteEditor::insertFromMimeData; };
 class TestTextEditor : public TextEditor { public: using TextEditor::insertFromMimeData; };
@@ -51,6 +57,10 @@ private slots:
     void themeSwitching();
     void richAndPlainLists();
     void dateSeparatorAndOutline();
+    void aiConfigAndDpapi();
+    void aiClientProtocolsMock();
+    void aiPanelSelectionAndMermaid();
+    void aiSmartContextAndWorkspaceTools();
 };
 void NativeTests::initTestCase() {
     QVERIFY(QDir().mkpath(QStringLiteral(".test-workspaces")));
@@ -1563,6 +1573,587 @@ void NativeTests::dateSeparatorAndOutline() {
     QApplication::processEvents();
     QVERIFY(rich->toPlainText().contains(QStringLiteral("====================== 2026-12-16 ======================")));
     QCOMPARE(outlineCount->text(),QStringLiteral("1 项"));
+
+    win.close();
+}
+
+namespace {
+
+class MockAiServer : public QObject {
+public:
+    QTcpServer server;
+    QString lastPath;
+    QMap<QString, QString> lastHeaders;
+    QByteArray lastBody;
+
+    bool start() {
+        QObject::connect(&server, &QTcpServer::newConnection, this, [this] {
+            while (auto *sock = server.nextPendingConnection()) {
+                auto *buf = new QByteArray;
+                auto *handled = new bool(false);
+                QObject::connect(sock, &QTcpSocket::readyRead, this, [this, sock, buf, handled] {
+                    if (*handled) return;
+                    buf->append(sock->readAll());
+                    const qsizetype hdrEnd = buf->indexOf("\r\n\r\n");
+                    if (hdrEnd < 0) return;
+
+                    const QByteArray headerBlock = buf->left(hdrEnd);
+                    const QList<QByteArray> lines = headerBlock.split('\n');
+                    if (lines.isEmpty()) return;
+                    const QList<QByteArray> reqLine = lines.first().trimmed().split(' ');
+                    if (reqLine.size() < 2) return;
+
+                    int contentLength = 0;
+                    QMap<QString, QString> headers;
+                    for (int i = 1; i < lines.size(); ++i) {
+                        const QByteArray line = lines[i].trimmed();
+                        const qsizetype colon = line.indexOf(':');
+                        if (colon > 0) {
+                            const QString k = QString::fromLatin1(line.left(colon).trimmed().toLower());
+                            const QString v = QString::fromUtf8(line.mid(colon + 1).trimmed());
+                            headers.insert(k, v);
+                            if (k == QStringLiteral("content-length")) contentLength = v.toInt();
+                        }
+                    }
+
+                    const QByteArray body = buf->mid(hdrEnd + 4);
+                    if (body.size() < contentLength) return;
+
+                    *handled = true;
+                    lastPath = QString::fromLatin1(reqLine[1]);
+                    lastHeaders = headers;
+                    lastBody = body.left(contentLength);
+                    respond(sock);
+                });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, [sock, buf, handled] {
+                    delete buf;
+                    delete handled;
+                    sock->deleteLater();
+                });
+            }
+        });
+        return server.listen(QHostAddress::LocalHost, 0);
+    }
+
+    QString baseUrl() const {
+        return QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort());
+    }
+
+private:
+    void writeSimpleJson(QTcpSocket *sock, const QByteArray &statusLine, const QByteArray &json) {
+        QByteArray resp = "HTTP/1.1 " + statusLine + "\r\n"
+            + "Content-Type: application/json\r\n"
+            + "Content-Length: " + QByteArray::number(json.size()) + "\r\n"
+            + "Connection: close\r\n\r\n" + json;
+        sock->write(resp);
+        sock->flush();
+        sock->disconnectFromHost();
+    }
+
+    void writeSseChunks(QTcpSocket *sock, const QList<QByteArray> &chunks) {
+        QByteArray header = "HTTP/1.1 200 OK\r\n"
+            "Content-Type: text/event-stream; charset=utf-8\r\n"
+            "Cache-Control: no-cache\r\n"
+            "Connection: close\r\n\r\n";
+        sock->write(header);
+        sock->flush();
+        for (int i = 0; i < chunks.size(); ++i) {
+            const QByteArray chunk = chunks[i];
+            const bool isLast = (i + 1 == chunks.size());
+            QPointer<QTcpSocket> weak(sock);
+            QTimer::singleShot(10 * (i + 1), sock, [weak, chunk, isLast] {
+                if (!weak) return;
+                weak->write(chunk);
+                weak->flush();
+                if (isLast) weak->disconnectFromHost();
+            });
+        }
+    }
+
+    void respond(QTcpSocket *sock) {
+        if (lastPath == QStringLiteral("/v1/models")) {
+            writeSimpleJson(sock,
+                            QByteArrayLiteral("200 OK"),
+                            QByteArrayLiteral(R"({"object":"list","data":[{"id":"mock-reasoner"},{"id":"mock-fast"}]})"));
+            return;
+        }
+
+        if (lastPath == QStringLiteral("/v1/chat/completions")) {
+            if (lastHeaders.value(QStringLiteral("authorization")).contains(QStringLiteral("bad-key"))) {
+                writeSimpleJson(sock,
+                                QByteArrayLiteral("401 Unauthorized"),
+                                QByteArrayLiteral(R"({"error":{"message":"Invalid API key"}})"));
+                return;
+            }
+            const QJsonObject reqObj = QJsonDocument::fromJson(lastBody).object();
+            if (!reqObj.value(QStringLiteral("stream")).toBool(true)) {
+                writeSimpleJson(sock,
+                                QByteArrayLiteral("200 OK"),
+                                QByteArrayLiteral(R"({"choices":[{"message":{"content":"OK"}}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}})"));
+                return;
+            }
+            QString allUserText;
+            bool hasToolResult = false;
+            QString toolOutput;
+            for (const auto &mv : reqObj.value(QStringLiteral("messages")).toArray()) {
+                const QJsonObject mo = mv.toObject();
+                const QString role = mo.value(QStringLiteral("role")).toString();
+                if (role == QStringLiteral("user")) allUserText += mo.value(QStringLiteral("content")).toString() + u'\n';
+                if (role == QStringLiteral("tool")) {
+                    hasToolResult = true;
+                    toolOutput = mo.value(QStringLiteral("content")).toString();
+                }
+            }
+            // Multi-turn tool-calling mock: if user message asks about docker and tools are present, invoke search_workspace!
+            if (allUserText.contains(QStringLiteral("docker")) && reqObj.contains(QStringLiteral("tools"))) {
+                if (!hasToolResult) {
+                    writeSseChunks(sock, {
+                        QByteArrayLiteral("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_ws_1\",\"type\":\"function\",\"function\":{\"name\":\"search_workspace\",\"arguments\":\"{\\\"query\\\":\"}}]}}]}\n\n"),
+                        QByteArrayLiteral("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"docker\\\"}\"}}]}}],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":10,\"total_tokens\":30}}\n\n"),
+                        QByteArrayLiteral("data: [DONE]\n\n")
+                    });
+                    return;
+                }
+                const QString reply = toolOutput.contains(QStringLiteral("docker compose up -d"))
+                    ? QStringLiteral("已在工作区找到常用命令：`docker compose up -d`。")
+                    : QStringLiteral("未找到相关命令。");
+                const QByteArray payload = QJsonDocument(QJsonObject{
+                    {QStringLiteral("choices"), QJsonArray{QJsonObject{
+                        {QStringLiteral("delta"), QJsonObject{{QStringLiteral("content"), reply}}}
+                    }}},
+                    {QStringLiteral("usage"), QJsonObject{
+                        {QStringLiteral("prompt_tokens"), 25},
+                        {QStringLiteral("completion_tokens"), 12},
+                        {QStringLiteral("total_tokens"), 37}
+                    }}
+                }).toJson(QJsonDocument::Compact);
+                writeSseChunks(sock, {
+                    QByteArrayLiteral("data: ") + payload + QByteArrayLiteral("\n\n"),
+                    QByteArrayLiteral("data: [DONE]\n\n")
+                });
+                return;
+            }
+            const QString bodyText = QString::fromUtf8(lastBody);
+            if (bodyText.contains(QStringLiteral("Mermaid")) || bodyText.contains(QStringLiteral("flowchart"))) {
+                writeSseChunks(sock, {
+                    QByteArrayLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"```mermaid\\nflowchart TD\\n\"}}]}\n\n"),
+                    QByteArrayLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"    A[开始] --> B[完成]\\n```\"}}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":14,\"total_tokens\":26}}\n\n"),
+                    QByteArrayLiteral("data: [DONE]\n\n")
+                });
+                return;
+            }
+            writeSseChunks(sock, {
+                QByteArrayLiteral("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"分析需求\"}}]}\n\n"),
+                QByteArrayLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"你好，\"}}]}\n\n"),
+                QByteArrayLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"这是 AI 回复。\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":8,\"total_tokens\":18}}\n\n"),
+                QByteArrayLiteral("data: [DONE]\n\n")
+            });
+            return;
+        }
+
+        if (lastPath == QStringLiteral("/v1/messages")) {
+            if (lastHeaders.value(QStringLiteral("x-api-key")) != QStringLiteral("sk-ant-valid")) {
+                writeSimpleJson(sock,
+                                QByteArrayLiteral("401 Unauthorized"),
+                                QByteArrayLiteral(R"({"type":"error","error":{"message":"Invalid x-api-key"}})"));
+                return;
+            }
+            writeSseChunks(sock, {
+                QByteArrayLiteral("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":15}}}\n\n"),
+                QByteArrayLiteral("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"先核对参数\"}}\n\n"),
+                QByteArrayLiteral("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Claude 流式\"}}\n\n"),
+                QByteArrayLiteral("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"响应成功\"}}\n\n"),
+                QByteArrayLiteral("event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":9}}\n\n"),
+                QByteArrayLiteral("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+            });
+            return;
+        }
+
+        writeSimpleJson(sock, QByteArrayLiteral("404 Not Found"), QByteArrayLiteral(R"({"error":{"message":"Not found"}})"));
+    }
+};
+
+} // namespace
+
+void NativeTests::aiConfigAndDpapi() {
+    QTemporaryDir cfgDir(QDir::current().filePath(QStringLiteral(".test-workspaces/aicfg-XXXXXX")));
+    QVERIFY(cfgDir.isValid());
+
+    // 1. Default presets and built-in prompt templates are populated.
+    QVERIFY(Ai::builtInPresets().size() >= 10);
+    QVERIFY(Ai::builtInPromptTemplates().size() >= 8);
+
+    AiConfig cfg = AiConfigStore::defaultConfig();
+    QVERIFY(!cfg.profiles.isEmpty());
+    cfg.profiles[0].apiKey = QStringLiteral("sk-secret-unit-test-1234567890");
+    cfg.proxy.mode = AiProxyMode::Custom;
+    cfg.proxy.host = QStringLiteral("127.0.0.1");
+    cfg.proxy.port = 7890;
+    cfg.proxy.password = QStringLiteral("proxy-secret-xyz");
+
+    AiPromptTemplate custom;
+    custom.id = QStringLiteral("tpl_custom_review");
+    custom.name = QStringLiteral("代码评审");
+    custom.category = QStringLiteral("selection");
+    custom.systemPrompt = QStringLiteral("Review code concisely");
+    custom.userPromptTemplate = QStringLiteral("请评审：\n{{selection}}");
+    custom.builtin = false;
+    cfg.prompts.append(custom);
+
+    QString saveErr;
+    QVERIFY2(AiConfigStore::save(cfgDir.path(), cfg, &saveErr), qPrintable(saveErr));
+
+    // 2. Verify raw file on disk never stores plaintext API key or proxy password.
+    QFile rawFile(AiConfigStore::configFilePath(cfgDir.path()));
+    QVERIFY(rawFile.open(QIODevice::ReadOnly));
+    const QByteArray rawBytes = rawFile.readAll();
+    QVERIFY(!rawBytes.contains("sk-secret-unit-test-1234567890"));
+    QVERIFY(!rawBytes.contains("proxy-secret-xyz"));
+#ifdef Q_OS_WIN
+    QVERIFY(rawBytes.contains("dpapi:"));
+#endif
+
+    // 3. Reloading restores exact decrypted secrets and custom templates.
+    QString warn;
+    const AiConfig loaded = AiConfigStore::load(cfgDir.path(), &warn);
+    QVERIFY(warn.isEmpty());
+    QCOMPARE(loaded.profiles.first().apiKey, QStringLiteral("sk-secret-unit-test-1234567890"));
+    QCOMPARE(loaded.proxy.password, QStringLiteral("proxy-secret-xyz"));
+    bool foundCustom = false;
+    for (const auto &tpl : loaded.prompts) {
+        if (tpl.id == QStringLiteral("tpl_custom_review") && tpl.name == QStringLiteral("代码评审")) {
+            foundCustom = true;
+            break;
+        }
+    }
+    QVERIFY(foundCustom);
+}
+
+void NativeTests::aiClientProtocolsMock() {
+    MockAiServer server;
+    QVERIFY(server.start());
+
+    AiProxyConfig noProxy;
+    noProxy.mode = AiProxyMode::None;
+
+    // 1. OpenAI Compatible SSE streaming (reasoning_content + content + usage).
+    {
+        AiClient client;
+        AiProfile prof;
+        prof.protocol = AiProtocol::OpenAiCompatible;
+        prof.baseUrl = server.baseUrl();
+        prof.apiKey = QStringLiteral("sk-openai-mock");
+        prof.model = QStringLiteral("mock-reasoner");
+
+        AiRequest req;
+        req.profile = prof;
+        req.systemPrompt = QStringLiteral("你是助手");
+        req.messages.append(AiMessage{QStringLiteral("user"), QStringLiteral("测试问题"), {}, {}, {}, {}});
+        req.stream = true;
+
+        QString streamedText, streamedReason, finalText, finalReason;
+        AiUsage finalUsage;
+        QSignalSpy doneSpy(&client, &AiClient::chatFinished);
+        QSignalSpy failSpy(&client, &AiClient::chatFailed);
+        connect(&client, &AiClient::chunkReceived, &client, [&](const QString &c, const QString &r) {
+            streamedText += c;
+            streamedReason += r;
+        });
+        connect(&client, &AiClient::chatFinished, &client, [&](const QString &c, const QString &r, const AiUsage &u) {
+            finalText = c;
+            finalReason = r;
+            finalUsage = u;
+        });
+
+        client.sendChat(req, noProxy);
+        QTRY_COMPARE_WITH_TIMEOUT(doneSpy.count(), 1, 5000);
+        QCOMPARE(failSpy.count(), 0);
+        QCOMPARE(server.lastHeaders.value(QStringLiteral("authorization")), QStringLiteral("Bearer sk-openai-mock"));
+        QCOMPARE(streamedReason, QStringLiteral("分析需求"));
+        QCOMPARE(streamedText, QStringLiteral("你好，这是 AI 回复。"));
+        QCOMPARE(finalText, streamedText);
+        QCOMPARE(finalReason, streamedReason);
+        QCOMPARE(finalUsage.totalTokens, 18);
+    }
+
+    // 2. OpenAI /models fetch & testConnection.
+    {
+        AiClient client;
+        AiProfile prof;
+        prof.protocol = AiProtocol::OpenAiCompatible;
+        prof.baseUrl = server.baseUrl();
+        prof.apiKey = QStringLiteral("sk-openai-mock");
+        prof.model = QStringLiteral("mock-fast");
+
+        QStringList fetched;
+        QSignalSpy modelSpy(&client, &AiClient::modelsFetched);
+        connect(&client, &AiClient::modelsFetched, &client, [&](const QStringList &m) { fetched = m; });
+        client.fetchModels(prof, noProxy);
+        QTRY_COMPARE_WITH_TIMEOUT(modelSpy.count(), 1, 5000);
+        QVERIFY(fetched.contains(QStringLiteral("mock-fast")));
+        QVERIFY(fetched.contains(QStringLiteral("mock-reasoner")));
+
+        bool testOk = false;
+        QSignalSpy connSpy(&client, &AiClient::connectionTested);
+        connect(&client, &AiClient::connectionTested, &client, [&](bool ok, const QString &) { testOk = ok; });
+        client.testConnection(prof, noProxy);
+        QTRY_COMPARE_WITH_TIMEOUT(connSpy.count(), 1, 5000);
+        QVERIFY(testOk);
+    }
+
+    // 3. Anthropic Messages SSE streaming (thinking_delta + text_delta + headers).
+    {
+        AiClient client;
+        AiProfile prof;
+        prof.protocol = AiProtocol::Anthropic;
+        prof.baseUrl = server.baseUrl();
+        prof.apiKey = QStringLiteral("sk-ant-valid");
+        prof.model = QStringLiteral("claude-sonnet-4-20250514");
+
+        AiRequest req;
+        req.profile = prof;
+        req.systemPrompt = QStringLiteral("Anthropic system");
+        req.messages.append(AiMessage{QStringLiteral("user"), QStringLiteral("你好"), {}, {}, {}, {}});
+        req.stream = true;
+
+        QString finalText, finalReason;
+        AiUsage usage;
+        QSignalSpy doneSpy(&client, &AiClient::chatFinished);
+        connect(&client, &AiClient::chatFinished, &client, [&](const QString &c, const QString &r, const AiUsage &u) {
+            finalText = c;
+            finalReason = r;
+            usage = u;
+        });
+        client.sendChat(req, noProxy);
+        QTRY_COMPARE_WITH_TIMEOUT(doneSpy.count(), 1, 5000);
+        QCOMPARE(server.lastHeaders.value(QStringLiteral("x-api-key")), QStringLiteral("sk-ant-valid"));
+        QCOMPARE(server.lastHeaders.value(QStringLiteral("anthropic-version")), QStringLiteral("2023-06-01"));
+        QCOMPARE(finalReason, QStringLiteral("先核对参数"));
+        QCOMPARE(finalText, QStringLiteral("Claude 流式响应成功"));
+        QCOMPARE(usage.promptTokens, 15);
+        QCOMPARE(usage.completionTokens, 9);
+        QCOMPARE(usage.totalTokens, 24);
+    }
+
+    // 4. HTTP 401 error reporting.
+    {
+        AiClient client;
+        AiProfile prof;
+        prof.protocol = AiProtocol::OpenAiCompatible;
+        prof.baseUrl = server.baseUrl();
+        prof.apiKey = QStringLiteral("bad-key");
+        prof.model = QStringLiteral("mock-fast");
+
+        AiRequest req;
+        req.profile = prof;
+        req.messages.append(AiMessage{QStringLiteral("user"), QStringLiteral("hi"), {}, {}, {}, {}});
+
+        QString errMsg;
+        QSignalSpy failSpy(&client, &AiClient::chatFailed);
+        connect(&client, &AiClient::chatFailed, &client, [&](const QString &e) { errMsg = e; });
+        client.sendChat(req, noProxy);
+        QTRY_COMPARE_WITH_TIMEOUT(failSpy.count(), 1, 5000);
+        QVERIFY(errMsg.contains(QStringLiteral("401")));
+        QVERIFY(errMsg.contains(QStringLiteral("Invalid API key")));
+    }
+
+    // 5. Mermaid code extraction helper.
+    QCOMPARE(Ai::extractMermaidCode(QStringLiteral("说明：\n```mermaid\nflowchart TD\nA-->B\n```\n结束")),
+             QStringLiteral("flowchart TD\nA-->B"));
+    QCOMPARE(Ai::extractMermaidCode(QStringLiteral("flowchart LR\nX[一] --> Y[二]")),
+             QStringLiteral("flowchart LR\nX[一] --> Y[二]"));
+}
+
+void NativeTests::aiPanelSelectionAndMermaid() {
+    MockAiServer server;
+    QVERIFY(server.start());
+
+    QTemporaryDir work(QDir::current().filePath(QStringLiteral(".test-workspaces/ai-ui-XXXXXX")));
+    QTemporaryDir cfgDir(QDir::current().filePath(QStringLiteral(".test-workspaces/ai-cfg-XXXXXX")));
+    QVERIFY(work.isValid() && cfgDir.isValid());
+
+    AiConfig cfg = AiConfigStore::defaultConfig();
+    cfg.profiles[0].name = QStringLiteral("本地 Mock");
+    cfg.profiles[0].protocol = AiProtocol::OpenAiCompatible;
+    cfg.profiles[0].baseUrl = server.baseUrl();
+    cfg.profiles[0].apiKey = QStringLiteral("sk-mock");
+    cfg.profiles[0].model = QStringLiteral("mock-reasoner");
+    cfg.proxy.mode = AiProxyMode::None;
+    QVERIFY(AiConfigStore::save(cfgDir.path(), cfg));
+
+    MainWindow win(work.path(), true);
+    win.setAiConfigDirectory(cfgDir.path());
+    win.resize(1300, 820);
+    win.show();
+    win.newNote(true, false);
+    auto *plain = win.current()->plain;
+    QVERIFY(plain);
+    plain->setPlainText(QStringLiteral("第一段原文\n待优化段落\n结尾段"));
+
+    // 1. Toggle right-side AI panel, stream a reply, insert into cursor (single-step undoable), and create temp note.
+    auto *aiAct = win.findChild<QAction *>(QStringLiteral("aiPanelAction"));
+    QVERIFY(aiAct);
+    QVERIFY(!win.aiPanel()->isVisible());
+    aiAct->trigger();
+    QApplication::processEvents();
+    QVERIFY(win.aiPanel()->isVisible());
+
+    QSignalSpy replySpy(win.aiPanel(), &AiPanel::replyCompleted);
+    win.aiPanel()->sendUserMessage(QStringLiteral("请帮我总结"));
+    QTRY_COMPARE_WITH_TIMEOUT(replySpy.count(), 1, 5000);
+    QCOMPARE(win.aiPanel()->lastAssistantReply(), QStringLiteral("你好，这是 AI 回复。"));
+    QCOMPARE(win.aiPanel()->lastAssistantReasoning(), QStringLiteral("分析需求"));
+
+    plain->moveCursor(QTextCursor::End);
+    auto *insertBtn = win.aiPanel()->findChild<QPushButton *>(QStringLiteral("aiInsertBtn"));
+    QVERIFY(insertBtn && insertBtn->isEnabled());
+    insertBtn->click();
+    QVERIFY(plain->toPlainText().endsWith(QStringLiteral("你好，这是 AI 回复。")));
+    plain->undo();
+    QCOMPARE(plain->toPlainText(), QStringLiteral("第一段原文\n待优化段落\n结尾段"));
+
+    const int tabsBefore = win.tabWidget()->count();
+    auto *newNoteBtn = win.aiPanel()->findChild<QPushButton *>(QStringLiteral("aiNewNoteBtn"));
+    QVERIFY(newNoteBtn && newNoteBtn->isEnabled());
+    newNoteBtn->click();
+    QCOMPARE(win.tabWidget()->count(), tabsBefore + 1);
+    QVERIFY(win.current()->draft);
+    QVERIFY(win.current()->rich && win.current()->rich->toPlainText().contains(QStringLiteral("这是 AI 回复")));
+
+    // Switch back to the TXT tab for Phase 2 selection replacement test.
+    win.tabWidget()->setCurrentIndex(0);
+    QApplication::processEvents();
+    plain = win.current()->plain;
+    QVERIFY(plain);
+
+    // 2. Phase 2: Selection quick action dialog with streaming preview & single-step Ctrl+Z undo.
+    QTextCursor selCur = plain->textCursor();
+    const int selStart = plain->toPlainText().indexOf(QStringLiteral("待优化段落"));
+    QVERIFY(selStart >= 0);
+    selCur.setPosition(selStart);
+    selCur.setPosition(selStart + 5, QTextCursor::KeepAnchor);
+    plain->setTextCursor(selCur);
+
+    QTimer::singleShot(120, [&] {
+        auto *dlg = qobject_cast<AiSelectionDialog *>(QApplication::activeModalWidget());
+        if (!dlg) return;
+        auto *replaceBtn = dlg->findChild<QPushButton *>(QStringLiteral("aiSelectionReplace"));
+        QElapsedTimer waitTimer;
+        waitTimer.start();
+        while (replaceBtn && !replaceBtn->isEnabled() && waitTimer.elapsed() < 4000) {
+            QApplication::processEvents();
+            QTest::qWait(20);
+        }
+        if (replaceBtn && replaceBtn->isEnabled()) replaceBtn->click();
+    });
+    win.runAiOnSelection(cfg.prompts.first());
+    QCOMPARE(plain->toPlainText(), QStringLiteral("第一段原文\n你好，这是 AI 回复。\n结尾段"));
+    plain->undo();
+    QCOMPARE(plain->toPlainText(), QStringLiteral("第一段原文\n待优化段落\n结尾段"));
+
+    // 3. Phase 2: Mermaid AI generation & syntax-error auto-fix (both single-step undoable).
+    plain->moveCursor(QTextCursor::End);
+    win.aiGenerateFlowchart(QStringLiteral("从开始流转到完成"));
+    QTRY_VERIFY_WITH_TIMEOUT(plain->toPlainText().contains(QStringLiteral("A[开始] --> B[完成]")), 5000);
+    plain->undo();
+    QCOMPARE(plain->toPlainText(), QStringLiteral("第一段原文\n待优化段落\n结尾段"));
+
+    // Broken Mermaid block -> aiFixFlowchart replaces it cleanly.
+    const QString brokenDoc = QStringLiteral("```mermaid\nflowchart TD\n    A[开始] --->> B\n```\n");
+    plain->setPlainText(brokenDoc);
+    const QString brokenSource = QStringLiteral("flowchart TD\n    A[开始] --->> B");
+    win.aiFixFlowchart(0, brokenSource, QStringLiteral("Syntax error in text"), win.current()->path);
+    QTRY_VERIFY_WITH_TIMEOUT(plain->toPlainText().contains(QStringLiteral("A[开始] --> B[完成]")), 5000);
+    plain->undo();
+    QCOMPARE(plain->toPlainText(), brokenDoc);
+
+    win.close();
+}
+
+void NativeTests::aiSmartContextAndWorkspaceTools() {
+    // 1. Smart date-section parser & extractor on a large 60k-char daily log using both --- and === separators.
+    QString bigLog;
+    bigLog += QStringLiteral("2025-01-01 10:12:33.120 [INFO] app - 普通程序日志行不应作为日期分段\n");
+    bigLog += QStringLiteral("====================== 2025-05-01 ======================\n");
+    bigLog += QStringLiteral("很早之前的历史记录内容\n").repeated(2500);
+    bigLog += QStringLiteral("---------------------------------------- 2026-11-18 ----------------------------------------\n");
+    bigLog += QStringLiteral("十一月完成数据库连接池优化\n");
+    bigLog += QStringLiteral("---------------------------------------- 2026-12-03 ----------------------------------------\n");
+    bigLog += QStringLiteral("十二月第一周完成地图大类互斥逻辑\n");
+    bigLog += QStringLiteral("---------------------------------------- 2026-12-16 ----------------------------------------\n");
+    bigLog += QStringLiteral("代办：1、一张图初始化展示逻辑；2、基础数据图例放到右上角\n");
+
+    const QDate fixedToday(2026, 12, 16);
+    const auto sections = Ai::parseDateSections(bigLog);
+    QCOMPARE(sections.size(), 4);
+    QCOMPARE(sections.last().date, QDate(2026, 12, 16));
+
+    // Monthly report query ("这个月月报") extracts ONLY 2026-12 entries, NOT 2025 history!
+    const auto decCtx = Ai::extractSmartDocumentContext(
+        bigLog, QStringLiteral("每日工作记录.txt"), QStringLiteral("根据当前txt给我做下这个月月报"), 2505, 8000, fixedToday);
+    QVERIFY(decCtx.content.contains(QStringLiteral("地图大类互斥逻辑")));
+    QVERIFY(decCtx.content.contains(QStringLiteral("基础数据图例放到右上角")));
+    QVERIFY(!decCtx.content.contains(QStringLiteral("很早之前的历史记录内容")));
+    QVERIFY(!decCtx.content.contains(QStringLiteral("数据库连接池优化")));
+    QVERIFY(decCtx.summary.contains(QStringLiteral("2026-12")));
+
+    // Previous month query ("上个月") extracts 2026-11 entry!
+    const auto novCtx = Ai::extractSmartDocumentContext(
+        bigLog, QStringLiteral("每日工作记录.txt"), QStringLiteral("上个月做了什么优化"), 2505, 8000, fixedToday);
+    QVERIFY(novCtx.content.contains(QStringLiteral("数据库连接池优化")));
+    QVERIFY(!novCtx.content.contains(QStringLiteral("基础数据图例放到右上角")));
+
+    // General query without date extracts latest tail + date index (never stale line 1!).
+    const auto tailCtx = Ai::extractSmartDocumentContext(
+        bigLog, QStringLiteral("每日工作记录.txt"), QStringLiteral("帮我看看最近的待办"), 2505, 8000, fixedToday);
+    QVERIFY(tailCtx.content.contains(QStringLiteral("基础数据图例放到右上角")));
+    QVERIFY(tailCtx.content.contains(QStringLiteral("文档日期索引")));
+
+    // 2. Markdown renderer converts headings, bold, tables, and GitHub alerts into styled HTML.
+    const QString renderedHtml = AiPanel::renderMarkdownToHtml(
+        QStringLiteral("### 本月汇总\n**核心结论**：`OK`\n\n> [!WARNING]\n> 风险提醒\n\n| 模块 | 进度 |\n| --- | --- |\n| 一张图 | 100% |\n"),
+        false);
+    QVERIFY(renderedHtml.contains(QStringLiteral("<b>核心结论</b>")));
+    QVERIFY(renderedHtml.contains(QStringLiteral("⚠ 警告")));
+    QVERIFY(renderedHtml.contains(QStringLiteral("<th")));
+    QVERIFY(!renderedHtml.contains(QStringLiteral("**核心结论**")));
+
+    // 3. End-to-end multi-turn workspace tool calling (search_workspace -> final answer) via MockAiServer.
+    MockAiServer server;
+    QVERIFY(server.start());
+    QTemporaryDir work(QDir::current().filePath(QStringLiteral(".test-workspaces/aitools-XXXXXX")));
+    QTemporaryDir cfgDir(QDir::current().filePath(QStringLiteral(".test-workspaces/aitools-cfg-XXXXXX")));
+    QVERIFY(work.isValid() && cfgDir.isValid());
+    QVERIFY(QDir(work.path()).mkpath(QStringLiteral("1-资料")));
+    {
+        QFile f(work.filePath(QStringLiteral("1-资料/docker命令.txt")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("常用部署命令：\ndocker compose up -d\n");
+    }
+
+    AiConfig cfg = AiConfigStore::defaultConfig();
+    cfg.profiles[0].baseUrl = server.baseUrl();
+    cfg.profiles[0].apiKey = QStringLiteral("sk-mock");
+    cfg.profiles[0].model = QStringLiteral("mock-tool");
+    cfg.proxy.mode = AiProxyMode::None;
+    QVERIFY(AiConfigStore::save(cfgDir.path(), cfg));
+
+    MainWindow win(work.path(), true);
+    win.setAiConfigDirectory(cfgDir.path());
+    win.resize(1300, 820);
+    win.show();
+    win.newNote(true, false);
+
+    // Document context & workspace tools are enabled by default!
+    auto *docCheck = win.aiPanel()->findChild<QCheckBox *>(QStringLiteral("aiIncludeDocument"));
+    auto *toolCheck = win.aiPanel()->findChild<QCheckBox *>(QStringLiteral("aiEnableTools"));
+    QVERIFY(docCheck && docCheck->isChecked());
+    QVERIFY(toolCheck && toolCheck->isChecked());
+
+    QSignalSpy replySpy(win.aiPanel(), &AiPanel::replyCompleted);
+    win.aiPanel()->sendUserMessage(QStringLiteral("帮我查一下工作区里的 docker 部署命令"));
+    QTRY_COMPARE_WITH_TIMEOUT(replySpy.count(), 1, 5000);
+    QVERIFY(win.aiPanel()->lastAssistantReply().contains(QStringLiteral("docker compose up -d")));
 
     win.close();
 }

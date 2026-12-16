@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/zbc-ly/nodepad-plus-plus-plus/releases"><img alt="下载 Windows 便携版" src="https://img.shields.io/badge/下载-Windows_x64-245e46"></a>
-  <img alt="当前版本 0.20.0" src="https://img.shields.io/badge/版本-0.20.0-536b63">
+  <img alt="当前版本 0.21.0" src="https://img.shields.io/badge/版本-0.21.0-536b63">
   <img alt="C++ 和 Qt 6" src="https://img.shields.io/badge/C%2B%2B-Qt_6-456d62">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/开源协议-MIT-2f6f55"></a>
 </p>
@@ -42,6 +42,10 @@
 **Ctrl+Shift+M** 打开分栏预览。左侧编辑 Mermaid 源码，右侧实时离线渲染，支持滚轮缩放、拖拽平移和无损 SVG 导出；常见流程图节点还可以直接在画布上双击改文字、添加后续节点和拖拽连线，修改即时写回源码。
 
 ![Mermaid 流程图源码与离线画布实时联动，支持画布内双击编辑节点文字与导出 SVG](docs/screenshots/mermaid-flow.png)
+
+### 内置 AI 助手与 Mermaid AI 生成 / 修复
+
+**Ctrl+Shift+Y** 打开右侧 AI 助手面板（支持 OpenAI 兼容接口与本地 Ollama，API Key 使用 Windows DPAPI 加密存储在本地 `nodepad-ai.json` 中，不随安装包分发）。支持流式 Markdown 对话、自定义 Prompt 模板、**Ctrl+Shift+G** 对选区快速执行 AI 指令、工作区只读检索与大日志按日期精确提取工具调用，以及在 Mermaid 预览面板中一键 **AI 生成流程图** 与语法报错时的 **AI 自动修复**。
 
 ### 本地工作区归档、按需文档目录与历史恢复
 

@@ -36,6 +36,17 @@ FlowPreview::FlowPreview(const QString &workspace,QWidget *parent):QWidget(paren
     }
     auto exportButton=new QPushButton(s("导出 SVG"));exportButton->setObjectName(s("exportFlowSvg"));
     tools->addWidget(exportButton);connect(exportButton,&QPushButton::clicked,web,&FlowWebView::requestSvg);
+    aiGenerateButton=new QPushButton(s("AI 生成"));aiGenerateButton->setObjectName(s("aiGenFlowBtn"));
+    aiGenerateButton->setToolTip(s("用 AI 根据文字描述生成 Mermaid 流程图"));
+    tools->addWidget(aiGenerateButton);connect(aiGenerateButton,&QPushButton::clicked,this,&FlowPreview::aiGenerateRequested);
+    aiFixButton=new QPushButton(s("AI 修复"));aiFixButton->setObjectName(s("aiFixFlowBtn"));
+    aiFixButton->setToolTip(s("将当前语法报错交给 AI 自动修正"));
+    aiFixButton->hide();
+    tools->addWidget(aiFixButton);
+    connect(aiFixButton,&QPushButton::clicked,this,[this]{
+        const int idx=selector->currentIndex();
+        if(idx>=0&&idx<sources.size())emit aiFixRequested(idx,sources[idx].source,lastError,property("noteName").toString());
+    });
     layout->addLayout(tools);connect(web,&FlowWebView::actionRequested,this,&FlowPreview::applyAction);
     layout->addWidget(web,1);
     status=new QLabel(s("打开 Mermaid 文件，或使用“插入 → 流程图”。"));status->setObjectName(s("flowStatus"));status->setWordWrap(true);
@@ -44,7 +55,16 @@ FlowPreview::FlowPreview(const QString &workspace,QWidget *parent):QWidget(paren
     connect(web,&FlowWebView::failed,status,&QLabel::setText);
     connect(web,&FlowWebView::rendered,this,[this](const QJsonObject &result){
         nodeIds.clear();for(const auto &id:result.value(s("nodeIds")).toArray())nodeIds.append(id.toString());
-        status->setText(result.value(s("ok")).toBool()?s("双击编辑 · 选中后连接目标 · Esc 取消 · Ctrl+Z 撤销"):s("语法错误：")+result.value(s("error")).toString());
+        const bool ok=result.value(s("ok")).toBool();
+        if(ok){
+            lastError.clear();
+            aiFixButton->hide();
+            status->setText(s("双击编辑 · 选中后连接目标 · Esc 取消 · Ctrl+Z 撤销"));
+        } else {
+            lastError=result.value(s("error")).toString();
+            aiFixButton->setVisible(!sources.isEmpty());
+            status->setText(s("语法错误：")+lastError);
+        }
     });
     connect(web,&FlowWebView::svgReady,this,[this](const QString &svg){
         const auto path=Storage::chooseFile(this,s("导出流程图 SVG"),QDir(root).filePath(s("流程图.svg")),{s("*.svg")},root);if(path.isEmpty())return;
@@ -62,8 +82,15 @@ void FlowPreview::setSources(const QVector<FlowSource> &value,const QString &nam
 }
 void FlowPreview::selectDiagram(int index){if(index>=0&&index<selector->count())selector->setCurrentIndex(index);}
 void FlowPreview::refreshTheme(){if(web)web->setDarkTheme(Theme::isDark());update();}
+void FlowPreview::setAiStatus(const QString &message, bool busy){
+    if(status&&!message.isEmpty())status->setText(message);
+    if(aiFixButton)aiFixButton->setEnabled(!busy);
+    if(aiGenerateButton)aiGenerateButton->setEnabled(!busy);
+}
 void FlowPreview::renderCurrent(){
     nodeIds.clear();
+    lastError.clear();
+    if(aiFixButton)aiFixButton->hide();
     const int index=selector->currentIndex();if(index<0||index>=sources.size()){status->setText(s("当前文件没有 Mermaid 流程图。使用“插入 → 流程图”添加。"));web->renderSource({});return;}
     const auto source=sources[index].source;if(source.size()>100000){status->setText(s("流程图超过 10 万字符，请拆成多个图再预览。"));web->renderSource({});return;}
     status->setText(s("正在绘制…"));web->renderSource(source);

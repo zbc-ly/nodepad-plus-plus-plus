@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
-project(NodepadPlusPlusPlus VERSION 0.20.0 LANGUAGES CXX)
+project(NodepadPlusPlusPlus VERSION 0.21.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Concurrent Test)
-add_library(shiye_core imagehandler.cpp imagehandler.h editor.cpp blocks.cpp lists.cpp blockhighlighter.cpp linenumbers.cpp storage.cpp workspace.cpp organize.cpp window.cpp windowfiles.cpp windowtabs.cpp navigation.cpp history.cpp windowblocks.cpp windowflow.cpp flowpreview.cpp flowedit.cpp flowwebview.cpp docx.cpp finddialog.cpp theme.cpp)
-target_link_libraries(shiye_core PUBLIC Qt6::Widgets Qt6::Concurrent ole32)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Concurrent Network Test)
+add_library(shiye_core imagehandler.cpp imagehandler.h editor.cpp blocks.cpp lists.cpp blockhighlighter.cpp linenumbers.cpp storage.cpp workspace.cpp organize.cpp window.cpp windowfiles.cpp windowtabs.cpp navigation.cpp history.cpp windowblocks.cpp windowflow.cpp windowai.cpp flowpreview.cpp flowedit.cpp flowwebview.cpp docx.cpp finddialog.cpp theme.cpp ai_types.h ai_config.h ai_config.cpp ai_client.h ai_client.cpp ai_settings.h ai_settings.cpp ai_panel.h ai_panel.cpp)
+target_link_libraries(shiye_core PUBLIC Qt6::Widgets Qt6::Concurrent Qt6::Network ole32 crypt32)
 target_include_directories(shiye_core SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../.toolchains/webview2")
 add_custom_target(flow_resources ALL
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/../resources/mermaid" "${CMAKE_CURRENT_BINARY_DIR}/mermaid"

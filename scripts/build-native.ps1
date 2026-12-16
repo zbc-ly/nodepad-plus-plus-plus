@@ -66,7 +66,7 @@ try {
         Copy-Item -LiteralPath 'native/licenses' -Destination (Join-Path $sourceStage 'native') -Recurse -Force
         Compress-Archive -Path "$sourceStage\*" -DestinationPath "$destination\source.zip" -Force
         if ((Get-Item -LiteralPath 'native/build/nodepad+++.exe').VersionInfo.ProductVersion -ne $version) {throw 'Executable version mismatch'}
-        $archiveFiles = Get-ChildItem -LiteralPath $destination | Where-Object { $_.Name -ne 'nodepad-workspace.json' }
+        $archiveFiles = Get-ChildItem -LiteralPath $destination | Where-Object { $_.Name -notin @('nodepad-workspace.json','nodepad-ai.json') }
         Compress-Archive -LiteralPath $archiveFiles.FullName -DestinationPath "release\nodepad+++-$version-Windows.zip" -Force
         & (Join-Path $PSScriptRoot 'test-native-package.ps1')
         & (Join-Path $PSScriptRoot 'package-portable.ps1') -SkipTest

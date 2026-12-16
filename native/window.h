@@ -2,11 +2,14 @@
 #include "editor.h"
 #include "storage.h"
 #include "theme.h"
+#include "ai_types.h"
 #include <QtConcurrent>
 #include <atomic>
 #include <memory>
 class FindDialog;
 class FlowPreview;
+class AiClient;
+class AiPanel;
 
 struct NoteTab {
     QWidget *widget = nullptr;
@@ -54,6 +57,13 @@ public:
     bool workspaceReady() const { return !root.isEmpty(); }
     void applyTheme(Theme::Mode mode);
     void toggleTheme();
+    void setAiConfigDirectory(const QString &dir);
+    AiConfig currentAiConfig() const { return aiConfig; }
+    AiPanel *aiPanel() const { return aiSidebar; }
+    void openAiSettings(int initialTab = 0);
+    void runAiOnSelection(const AiPromptTemplate &tpl);
+    void aiGenerateFlowchart(const QString &initialDescription = {});
+    void aiFixFlowchart(int index, const QString &source, const QString &error, const QString &noteName);
 signals:
     void workspaceChanged(const QString &root);
 protected:
@@ -72,9 +82,21 @@ private:
     QToolButton *themeToggle = nullptr;
     QAction *sidebarAction = nullptr;
     QAction *outlineAction = nullptr;
+    QAction *aiAction = nullptr;
     QAction *focusAction = nullptr;
     QToolButton *exitFocus = nullptr;
     QWidget *outlineSidebar = nullptr;
+    AiPanel *aiSidebar = nullptr;
+    QString aiConfigDir;
+    AiConfig aiConfig;
+    AiClient *flowAiClient = nullptr;
+    QMenu *bubbleAiMenu = nullptr;
+    QToolButton *bubbleAiBtn = nullptr;
+    void setupAiPanel();
+    void rebuildBubbleAiMenu();
+    void runCustomAiOnSelection();
+    void insertAiTextAtCursor(const QString &text, bool replaceSelection = false);
+    void createTempNoteWithAiText(const QString &text);
     QTreeWidget *outlineTree = nullptr;
     QLineEdit *outlineFilter = nullptr;
     QLabel *outlineCount = nullptr;

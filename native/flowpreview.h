@@ -47,16 +47,22 @@ public:
     int selectedDiagram() const { return selector->currentIndex(); }
     FlowWebView *webView() const { return web; }
     void refreshTheme();
+    void setAiStatus(const QString &message, bool busy = false);
 signals:
     void sourceEdited(int index,const QString &expected,const QString &replacement,const QString &noteName);
     void historyRequested(bool redo);
+    void aiFixRequested(int index,const QString &source,const QString &error,const QString &noteName);
+    void aiGenerateRequested();
 private:
     QString root;
     QVector<FlowSource> sources;
     QComboBox *selector=nullptr;
     QLabel *status=nullptr;
+    QPushButton *aiGenerateButton=nullptr;
+    QPushButton *aiFixButton=nullptr;
     FlowWebView *web=nullptr;
     QStringList nodeIds;
+    QString lastError;
     void applyAction(const QJsonObject &action);
     void renderCurrent();
 };

@@ -4,6 +4,8 @@
 #include "finddialog.h"
 #include "filetree.h"
 #include "flowpreview.h"
+#include "ai_client.h"
+#include "ai_panel.h"
 #include "theme.h"
 #include "notebooktabs.h"
 namespace {
@@ -140,8 +142,9 @@ MainWindow::MainWindow(const QString &rootOverride,bool isolatedMode) : isolated
     outlineEmpty->setObjectName(t("outlineEmpty"));outlineEmpty->setAlignment(Qt::AlignCenter);outlineEmpty->setWordWrap(true);outlineEmpty->hide();
     outlineLayout->addWidget(outlineEmpty,1);
     outlineSidebar->hide();
+    setupAiPanel();
 
-    splitter->addWidget(sidebar);splitter->addWidget(editorWorkspace);splitter->addWidget(outlineSidebar);splitter->setSizes({244,1056,256});splitter->setStretchFactor(1,1);setCentralWidget(splitter);
+    splitter->addWidget(sidebar);splitter->addWidget(editorWorkspace);splitter->addWidget(outlineSidebar);splitter->addWidget(aiSidebar);splitter->setSizes({244,1056,256,340});splitter->setStretchFactor(1,1);setCentralWidget(splitter);
     state=new QLabel(t("已就绪"));state->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);position=new QLabel;statusBar()->addWidget(state,1);statusBar()->addPermanentWidget(position);
     installEventFilter(this);
     bubbleTimer.setSingleShot(true);bubbleTimer.setInterval(45);connect(&bubbleTimer,&QTimer::timeout,this,&MainWindow::updateSelectionBubble);
@@ -174,6 +177,7 @@ MainWindow::MainWindow(const QString &rootOverride,bool isolatedMode) : isolated
 }
 MainWindow::~MainWindow() {
     // Signal cancellation first so any in-flight file scan exits immediately.
+    if(flowAiClient)flowAiClient->cancel();
     if(searchCancel)searchCancel->store(true,std::memory_order_relaxed);
     if(searchJob&&searchJob->isRunning())searchJob->waitForFinished();
     qDeleteAll(notes);
@@ -391,11 +395,30 @@ void MainWindow::setupActions() {
         if(checked)refreshOutline();
         remember();
     });
+    aiAction=view->addAction(Theme::icon(t("ai")),t("显示 AI 助手"));
+    aiAction->setObjectName(t("aiPanelAction"));
+    aiAction->setShortcut(QKeySequence(t("Ctrl+Shift+Y")));
+    aiAction->setCheckable(true);aiAction->setChecked(false);
+    connect(aiAction,&QAction::toggled,this,[this](bool checked){
+        if(checked&&focusAction->isChecked()){
+            QSignalBlocker guard(aiAction);
+            aiAction->setChecked(true);
+            focusAction->setChecked(false);
+        } else updateChrome();
+        if(checked&&aiSidebar)aiSidebar->refreshContextHint();
+        remember();
+    });
+    auto aiSubMenu=edit->addMenu(Theme::icon(t("ai")),t("AI 助手"));
+    action(aiSubMenu,t("对选区运行自定义 AI 指令…"),QKeySequence(t("Ctrl+Shift+G")),[this]{runCustomAiOnSelection();});
+    action(aiSubMenu,t("AI 生成 Mermaid 流程图…"),{},[this]{aiGenerateFlowchart();});
+    aiSubMenu->addSeparator();
+    action(aiSubMenu,t("AI 模型与 Prompt 设置…"),{},[this]{openAiSettings(0);});
+    action(aiSubMenu,t("管理 Prompt 模板…"),{},[this]{openAiSettings(1);});
     focusAction=view->addAction(Theme::icon(t("focus")),t("专注编辑"));
     focusAction->setCheckable(true);focusAction->setShortcut(QKeySequence(t("F11")));
     connect(focusAction,&QAction::toggled,this,&MainWindow::updateChrome);
     connect(exitFocus,&QToolButton::clicked,focusAction,&QAction::trigger);
-    for(auto a:{sidebarAction,outlineAction,focusAction}){
+    for(auto a:{sidebarAction,outlineAction,aiAction,focusAction}){
         auto button=new QToolButton;button->setDefaultAction(a);
         button->setToolTip(a->text()+t("  ")+a->shortcut().toString());
         button->setFixedSize(28,27);
@@ -404,7 +427,7 @@ void MainWindow::setupActions() {
     action(view,t("放大"),QKeySequence::ZoomIn,[this]{auto n=current();if(n){if(n->rich)n->rich->zoomIn();else n->plain->zoomIn();}});
     action(view,t("缩小"),QKeySequence::ZoomOut,[this]{auto n=current();if(n){if(n->rich)n->rich->zoomOut();else n->plain->zoomOut();}});
     action(view,t("打开本地目录"),{},[this]{QDesktopServices::openUrl(QUrl::fromLocalFile(root));});
-    action(help,t("关于 nodepad+++"),{},[this]{QMessageBox::about(this,t("nodepad+++ 0.19.2"),t("C++ / Qt 原生本地笔记\n图文笔记：MD + .nodepad 统一辅助目录 + 布局文件\n旧 HTML 编辑后另存 MD 副本，原件保留。\n表格：拖动选择区域，Shift 连选，Ctrl 加选。\n边界可拖动；行高为最小高度，内容会自然撑开。\n截图保留原图；单击后拖动右下角缩放。\nQt 6.8.3，动态链接（LGPLv3）。"));});
+    action(help,t("关于 nodepad+++"),{},[this]{QMessageBox::about(this,t("nodepad+++ 0.21.0"),t("C++ / Qt 原生本地笔记\n图文笔记：MD + .nodepad 统一辅助目录 + 布局文件\n旧 HTML 编辑后另存 MD 副本，原件保留。\n表格：拖动选择区域，Shift 连选，Ctrl 加选。\n边界可拖动；行高为最小高度，内容会自然撑开。\n截图保留原图；单击后拖动右下角缩放。\nQt 6.8.3，动态链接（LGPLv3）。"));});
 
     objects=addToolBar(t("表格操作"));objects->setObjectName(t("contextCardBar"));objects->setMovable(false);objects->setIconSize(QSize(16,16));
     objectInfo=new QLabel;objectInfo->setObjectName(t("contextBadge"));objects->addWidget(objectInfo);
@@ -475,12 +498,14 @@ void MainWindow::updateChrome(){
     const bool focus=focusAction->isChecked();
     const bool sidebar=!focus&&sidebarAction->isChecked();
     const bool outline=!focus&&outlineAction&&outlineAction->isChecked();
+    const bool ai=!focus&&aiAction&&aiAction->isChecked();
     menuWidget()->setVisible(!focus);
     statusBar()->setVisible(!focus);
     exitFocus->setVisible(focus);
     splitter->widget(0)->setVisible(sidebar);
     if(outlineSidebar)outlineSidebar->setVisible(outline);
-    splitter->widget(1)->layout()->setContentsMargins(sidebar?0:6,2,outline?0:6,2);
+    if(aiSidebar)aiSidebar->setVisible(ai);
+    splitter->widget(1)->layout()->setContentsMargins(sidebar?0:6,2,(outline||ai)?0:6,2);
     updateObjects();
     if(auto n=current())n->widget->setFocus();
 }
@@ -574,6 +599,20 @@ void MainWindow::ensureSelectionBubble() {
     makeBtn(t("bubbleCheckBtn"),t("list-check"),t("待办"),t("转为待办复选清单"),[this]{applyList(NoteListStyle::Checklist);});
     makeSep();
     makeBtn(t("bubbleCodeBtn"),t("code"),{},t("转为代码块 (Ctrl+Shift+K)"),[this]{insertCodeBlock();if(selectionBubble)selectionBubble->hide();});
+    makeSep();
+    bubbleAiMenu=new QMenu(this);
+    rebuildBubbleAiMenu();
+    bubbleAiBtn=new QToolButton;
+    bubbleAiBtn->setObjectName(t("bubbleAiBtn"));
+    bubbleAiBtn->setIcon(Theme::icon(t("ai")));
+    bubbleAiBtn->setIconSize(QSize(15,15));
+    bubbleAiBtn->setText(t("AI"));
+    bubbleAiBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    bubbleAiBtn->setFocusPolicy(Qt::NoFocus);
+    bubbleAiBtn->setPopupMode(QToolButton::InstantPopup);
+    bubbleAiBtn->setMenu(bubbleAiMenu);
+    bubbleAiBtn->setToolTip(t("AI 选区快捷处理（润色 / 精简 / 翻译 / 转表格 / 生成流程图）"));
+    row->addWidget(bubbleAiBtn);
     selectionBubble->hide();
 }
 void MainWindow::updateSelectionBubble() {
@@ -684,6 +723,7 @@ void MainWindow::applyTheme(Theme::Mode mode) {
     }
     if(findDialog)findDialog->refreshTheme();
     if(flowPreview)flowPreview->refreshTheme();
+    if(aiSidebar)aiSidebar->refreshTheme();
     if(outlineSidebar&&outlineSidebar->isVisible())refreshOutline();
     if(tree&&tree->viewport())tree->viewport()->update();
     if(tabs&&tabs->tabBar())tabs->tabBar()->update();
@@ -723,15 +763,21 @@ void MainWindow::restoreWorkspace() {
     restoreGeometry(settings.value(t("geometry")).toByteArray());
     const int sidebarWidth=settings.value(t("sidebarWidth"),244).toInt();
     const int outlineWidth=settings.value(t("outlineWidth"),256).toInt();
+    const int aiWidth=settings.value(t("aiWidth"),340).toInt();
     outlineReverse=settings.value(t("outlineReverse"),true).toBool();
     if(outlineSortBtn){
         QSignalBlocker sb(outlineSortBtn);
         outlineSortBtn->setChecked(outlineReverse);
         outlineSortBtn->setToolTip(outlineReverse?t("当前：最新优先 · 点击切换为文档正序"):t("当前：文档正序 · 点击切换为最新优先"));
     }
-    splitter->setSizes({sidebarWidth,qMax(1,width()-sidebarWidth-outlineWidth-splitter->handleWidth()*2),outlineWidth});
-    sidebarAction->setChecked(settings.value(t("sidebarVisible"),true).toBool());
-    if(outlineAction)outlineAction->setChecked(settings.value(t("outlineVisible"),false).toBool());
+    const bool sidebarVis=settings.value(t("sidebarVisible"),true).toBool();
+    const bool outlineVis=settings.value(t("outlineVisible"),false).toBool();
+    const bool aiVis=settings.value(t("aiVisible"),false).toBool();
+    const int editorW=qMax(1,width()-(sidebarVis?sidebarWidth:0)-(outlineVis?outlineWidth:0)-(aiVis?aiWidth:0)-splitter->handleWidth()*3);
+    splitter->setSizes({sidebarWidth,editorW,outlineWidth,aiWidth});
+    sidebarAction->setChecked(sidebarVis);
+    if(outlineAction)outlineAction->setChecked(outlineVis);
+    if(aiAction)aiAction->setChecked(aiVis);
     const auto views=settings.value(t("views")).toMap();
     const auto active=settings.value(t("active")).toString();
     paths.removeDuplicates();
@@ -807,7 +853,7 @@ bool MainWindow::loadEditor(const QString &path,NoteTab *replace,int mode) {
         n->plain->setWordWrapEnabled(largeMarkdown?false:wordWrap);
         if(centeredLayout)n->plain->setCenteredReading(true);
         connect(n->plain,&QPlainTextEdit::cursorPositionChanged,this,&MainWindow::updateStatus);
-        connect(n->plain,&QPlainTextEdit::selectionChanged,this,[this]{bubbleTimer.start();});
+        connect(n->plain,&QPlainTextEdit::selectionChanged,this,[this]{bubbleTimer.start();if(aiSidebar&&aiSidebar->isVisible())aiSidebar->refreshContextHint();});
         connect(n->plain,&TextEditor::separatorInserted,this,[this]{if(outlineSidebar&&outlineSidebar->isVisible())refreshOutline();});
         connect(n->plain->verticalScrollBar(),&QScrollBar::valueChanged,this,[this]{if(selectionBubble)selectionBubble->hide();});
         n->plain->viewport()->installEventFilter(this);
@@ -817,7 +863,7 @@ bool MainWindow::loadEditor(const QString &path,NoteTab *replace,int mode) {
         if(markdown)n->rich->loadMarkdown(content,path,storedLayout);else n->rich->loadContent(content,path,false);
         n->rich->setWordWrapEnabled(wordWrap);
         connect(n->rich,&NoteEditor::problem,this,&MainWindow::report);connect(n->rich,&NoteEditor::objectChanged,this,&MainWindow::updateObjects);connect(n->rich,&QTextEdit::cursorPositionChanged,this,&MainWindow::updateStatus);
-        connect(n->rich,&QTextEdit::selectionChanged,this,[this]{bubbleTimer.start();});
+        connect(n->rich,&QTextEdit::selectionChanged,this,[this]{bubbleTimer.start();if(aiSidebar&&aiSidebar->isVisible())aiSidebar->refreshContextHint();});
         connect(n->rich,&NoteEditor::separatorInserted,this,[this]{if(outlineSidebar&&outlineSidebar->isVisible())refreshOutline();});
         connect(n->rich->verticalScrollBar(),&QScrollBar::valueChanged,this,[this]{if(selectionBubble)selectionBubble->hide();});
         n->rich->viewport()->installEventFilter(this);
@@ -876,6 +922,7 @@ void MainWindow::activateTab(){
     updateObjects();updateStatus();flowCursorTimer.start();
     if(flowDock&&flowDock->isVisible())flowTimer.start();
     if(outlineSidebar&&outlineSidebar->isVisible())refreshOutline();
+    if(aiSidebar&&aiSidebar->isVisible())aiSidebar->refreshContextHint();
     if(auto n=current())state->setText(n->autoSavePaused?t("自动保存已暂停，按 Ctrl+S 处理"):n->draft?t("临时文件：在当前工作区自动备份，Ctrl+S 保存到正式目录"):t("本地文件：")+QDir(root).relativeFilePath(n->path));
     else state->clear();
     remember();
@@ -1031,6 +1078,8 @@ void MainWindow::remember() {
     if(!splitter->widget(0)->isHidden())settings.setValue(t("sidebarWidth"),splitter->sizes().first());
     if(outlineAction)settings.setValue(t("outlineVisible"),outlineAction->isChecked());
     if(outlineSidebar&&!outlineSidebar->isHidden()&&splitter->sizes().size()>=3)settings.setValue(t("outlineWidth"),splitter->sizes().at(2));
+    if(aiAction)settings.setValue(t("aiVisible"),aiAction->isChecked());
+    if(aiSidebar&&!aiSidebar->isHidden()&&splitter->sizes().size()>=4)settings.setValue(t("aiWidth"),splitter->sizes().at(3));
     settings.setValue(t("outlineReverse"),outlineReverse);
     settings.setValue(t("views"),views);
     settings.setValue(t("active"),active);
